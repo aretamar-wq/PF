@@ -258,7 +258,7 @@ const extra = (comp, cod, moncod, importe, x = {}) => ({ usuario: '123123123', s
 test('25034/25035: las órdenes sin 25001-25012 van a la sección de su side', () => {
   const r = conciliar({
     movimientos: [
-      ...movsDe('10', 'BUY', 1600000, 1000), // compra con sus 6 movimientos: queda en IBS - FX Compra de USD
+      ...movsDe('10', 'BUY', 1600000, 1000), // BUY con sus 6 movimientos: queda en IBS - FX Venta de USD (25001 - 25006)
       ...movsDe('11', 'BUY', 1600000, 1000), extra('11', '25035', '2', 1000), // compra con 25001-25006 y además un 25035
       extra('40', '25034', '0', 1600000), extra('40', '25035', '2', 1000), // OK: por comprobante
       extra('941', '25034', '0', 1600000), extra('941', '25035', '2', 1000), // OK: por ticket
@@ -300,4 +300,12 @@ test('25034/25035: las órdenes sin 25001-25012 van a la sección de su side', (
   assert.deepStrictEqual([is.colores.deb, is.colores.cre], ['err', 'err']); // hay una sin registro
   assert.strictEqual(calculo.semaforoExtra(is).color, 'rojo');
   assert.strictEqual(r.extras.find((x) => x.comprobante === '941').encontradoPor, 'ticket');
+});
+
+test('25034/25035 sin orden en BankService: débito en USD y crédito en pesos van a la compra del banco', () => {
+  const r = conciliar({ movimientos: [extra('777', '25034', '2', 1000), extra('777', '25035', '0', 1600000), extra('778', '25034', '0', 1600000), extra('778', '25035', '2', 1000)], pendientes: [], ordenes: [], config });
+  assert.deepStrictEqual(r.extras.map((x) => [x.comprobante, x.movcod, x.lado]), [['777', '25034', 'EXTRA_COMPRA'], ['777', '25035', 'EXTRA_COMPRA'], ['778', '25034', 'EXTRA_VENTA'], ['778', '25035', 'EXTRA_VENTA']]);
+  const compra = calculo.indicadoresExtra(r, '2026-11-04', config.extras.find((e) => e.titulo.includes('Compra')), config.movsExtra);
+  assert.deepStrictEqual([compra.sinOperacion, compra.por['25034|USD'].n, compra.por['25035|ARS'].n], [1, 1, 1]);
+  assert.strictEqual(config.lados.find((l) => l.lado === 'SELL').titulo, 'IBS - FX Compra de USD (25007 - 25012)');
 });

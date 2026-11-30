@@ -12,7 +12,7 @@ const calculo = require('../../../wwwroot/fx-calculo');
 const M = 40;
 const COLORES = { verde: '#2e9d6b', amarillo: '#f0b429', rojo: '#d92d20' };
 const ETIQUETA = { verde: 'Verde: todo OK', amarillo: 'Amarillo: débitos pendientes o a revisar', rojo: 'Rojo: hay diferencias' };
-const NOMBRE_LADO = { BUY: 'Compra de USD', SELL: 'Venta de USD', EXTRA_COMPRA: 'Compra (25034/25035)', EXTRA_VENTA: 'Venta (25034/25035)' };
+const NOMBRE_LADO = { BUY: 'Venta de USD', SELL: 'Compra de USD', EXTRA_COMPRA: 'Compra (25034/25035)', EXTRA_VENTA: 'Venta (25034/25035)' };
 
 const fmtNum = (v) => Number(v || 0).toLocaleString('es-AR');
 const fmtImp = (c) => (Number(c || 0) / 100).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
