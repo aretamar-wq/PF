@@ -169,10 +169,29 @@
     const OTRAS = ['Orden con movimientos de compra/venta y 25034/25035', 'Operación FAILED con movimientos en IBS', 'Operación en revisión manual con movimientos en IBS', 'Pendiente sin operación COMPLETED'];
     const otras = excepciones.filter((e) => OTRAS.includes(e.tipo)).length;
     const ibsDe = (cod, mon) => por[`${cod}|${mon}`] || vacio();
+    // Color de un movimiento (25034 o 25035 en la moneda de la sección), comprobante por
+    // comprobante: rojo si alguna orden tiene esa pata faltante o con diferencia, o si hay
+    // un movimiento de ese código que no cruza bien con su orden (sin operación, de otra
+    // orden, en otra moneda...); amarillo si lo que falta está en pendientes o por
+    // contabilizar; verde si todo cruza y además coinciden cantidad e importe.
+    const estadoPata = {};
+    for (const cod of [mx.debito.cod, mx.credito.cod]) {
+      const e = { ok: 0, err: 0, warn: 0 };
+      for (const o of ordenes) {
+        const st = (o.extraPatas || {})[cod];
+        if (st === 'ok') e.ok++;
+        else if (st === 'pendiente' || st === 'porContabilizar') e.warn++;
+        else e.err++;
+      }
+      e.movsMal = lista.filter((x) => x.movcod === cod && x.clase !== 'ok').length;
+      estadoPata[cod] = e;
+    }
     const colorMov = (cod, mon) => {
       const v = ibsDe(cod, mon);
-      // Amarillo solo si la diferencia se explica por pendientes o por contabilizar.
-      return v.n === esperado[cod].n && v.importe === esperado[cod].importe ? 'ok' : !bs.diferencias && !bs.sinRegistro && (bs.pendientes || bs.porContabilizar) ? 'warn' : 'err';
+      const e = estadoPata[cod];
+      if (e.err || e.movsMal) return 'err';
+      if (e.warn) return 'warn';
+      return v.n === esperado[cod].n && v.importe === esperado[cod].importe ? 'ok' : 'err';
     };
     const colores = {
       deb: colorMov(mx.debito.cod, def.monedaDebito),
@@ -183,7 +202,7 @@
       sinOperacion: sinOp.size ? 'err' : 'ok',
       otras: otras ? 'err' : 'ok',
     };
-    return { lado: def.lado, por, esperado, bs, porTicket, sinOperacion: sinOp.size, otras, pendientes, colores, excepciones, deb: mx.debito.cod, cre: mx.credito.cod };
+    return { lado: def.lado, por, esperado, estadoPata, bs, porTicket, sinOperacion: sinOp.size, otras, pendientes, colores, excepciones, deb: mx.debito.cod, cre: mx.credito.cod };
   }
 
   // Semáforo de una sección 25034/25035: el color del peor indicador.
