@@ -3,7 +3,7 @@
 // Cálculos de la "Conciliación FX" sobre los datos clasificados por el servidor
 // (node/lib/fx/conciliar.js). Corre en el navegador y en Node. Importes en centavos.
 (function (raiz) {
-  const ROJAS = ['Faltan movimientos en IBS', 'Movimiento duplicado', 'Importe distinto', 'Cuenta distinta', 'COMPLETED sin registro en IBS', 'Movimiento de otro tipo de operación', 'Operación FAILED con movimientos en IBS', 'Operación en revisión manual con movimientos en IBS', 'Movimiento sin operación en BankService', 'Pendiente sin operación COMPLETED'];
+  const ROJAS = ['Débito/crédito 25034/25035 sin operación en BankService', 'Falta el débito 25034 o el crédito 25035', 'Importe de 25034/25035 distinto a la orden', '25034 y 25035 en la misma moneda', 'Más de un 25034 o 25035', '25034/25035 fuera de la Caja de Ahorro', 'Faltan movimientos en IBS', 'Movimiento duplicado', 'Importe distinto', 'Cuenta distinta', 'COMPLETED sin registro en IBS', 'Movimiento de otro tipo de operación', 'Operación FAILED con movimientos en IBS', 'Operación en revisión manual con movimientos en IBS', 'Movimiento sin operación en BankService', 'Pendiente sin operación COMPLETED'];
   const AMARILLAS = ['Débito pendiente', 'Débito pendiente con saldo', 'Débito pendiente sin saldo', 'Por contabilizar', 'Operación en revisión manual'];
 
   // Indicadores de un lado (BUY / SELL) para el día (fecha de la orden en BankService).
@@ -119,7 +119,44 @@
     return { color, motivos: rojos.length || amarillos.length ? [...rojos, ...amarillos] : ['Todo OK'] };
   }
 
-  const api = { indicadores, estados, semaforo, ROJAS, AMARILLAS };
+  // 25034 (débito) / 25035 (crédito) del día, por moneda: cantidad e importe de cada uno
+  // y de las operaciones (comprobantes) completas y con diferencias.
+  function indicadoresExtra(datos, dia, def) {
+    const ok = (f) => !dia || f === dia;
+    const lista = (datos.extras || []).filter((x) => ok(x.fechaFiltro || x.fecha));
+    const vacio = () => ({ n: 0, importe: 0 });
+    const por = {};
+    for (const m of def.movs) for (const mon of ['ARS', 'USD']) por[`${m.cod}|${mon}`] = vacio();
+    const comp = new Map();
+    for (const x of lista) {
+      const k = `${x.movcod}|${x.moneda}`;
+      if (!por[k]) por[k] = vacio();
+      por[k].n++;
+      por[k].importe += x.importe;
+      if (!comp.has(x.comprobante)) comp.set(x.comprobante, x);
+      else if (x.clase === 'diferencia') comp.set(x.comprobante, x);
+    }
+    const ops = { total: comp.size, ok: 0, diferencias: 0, sinOperacion: 0, porTicket: 0 };
+    for (const x of comp.values()) {
+      if (x.clase === 'diferencia') ops.diferencias++;
+      else ops.ok++;
+      if (!x.conOperacion) ops.sinOperacion++;
+      if (x.encontradoPor === 'ticket') ops.porTicket++;
+    }
+    const excepciones = datos.excepciones.filter((e) => e.lado === def.lado && ok(e.fecha));
+    const [deb, cre] = [def.movs.find((m) => m.tipo === 'debito').cod, def.movs.find((m) => m.tipo === 'credito').cod];
+    const colores = { ops: ops.diferencias ? 'err' : 'ok' };
+    return { por, ops, colores, excepciones, deb, cre };
+  }
+
+  function semaforoExtra(ind) {
+    const rojos = [];
+    if (ind.ops.diferencias) rojos.push(`${ind.ops.diferencias} operación(es) con diferencias`);
+    if (ind.ops.sinOperacion) rojos.push(`${ind.ops.sinOperacion} sin operación en BankService`);
+    return { color: rojos.length ? 'rojo' : 'verde', motivos: rojos.length ? rojos : ['Todo OK'] };
+  }
+
+  const api = { indicadores, estados, semaforo, indicadoresExtra, semaforoExtra, ROJAS, AMARILLAS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else raiz.FxCalculo = api;
 })(typeof window !== 'undefined' ? window : globalThis);

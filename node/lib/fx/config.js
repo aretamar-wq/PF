@@ -9,7 +9,20 @@
 //   Venta de USD (SELL, el cliente paga dólares): 25007 a 25012
 // Los débitos al cliente que no se pueden hacer quedan en débitos pendientes.
 module.exports = {
-  movimientos: ['25001', '25002', '25003', '25004', '25005', '25006', '25007', '25008', '25009', '25010', '25011', '25012'],
+  movimientos: ['25001', '25002', '25003', '25004', '25005', '25006', '25007', '25008', '25009', '25010', '25011', '25012', '25034', '25035'],
+  // Débitos (25034) y créditos (25035) de operaciones de FX, en pesos o en dólares. Se
+  // cruzan con la orden de BankService por comprobante (receiptNumber) y, si no está,
+  // por el número de ticket (ticketNumber). Van en su propia sección, aparte de la
+  // compra y la venta.
+  extras: {
+    lado: 'EXTRA',
+    clave: 'extras',
+    titulo: 'IBS - FX Débitos y créditos (25034 - 25035)',
+    movs: [
+      { cod: '25034', tipo: 'debito', nombre: 'Débito' },
+      { cod: '25035', tipo: 'credito', nombre: 'Crédito' },
+    ],
+  },
   lados: [
     {
       lado: 'BUY',
