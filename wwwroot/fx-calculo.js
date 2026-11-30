@@ -143,16 +143,29 @@
       if (!x.conOperacion) ops.sinOperacion++;
       if (x.encontradoPor === 'ticket') ops.porTicket++;
     }
+    // Órdenes de BankService de esas operaciones (por comprobante o por ticket).
+    const ordenPorId = new Map((datos.ordenes || []).map((o) => [o.id, o]));
+    const bs = { completadas: 0, ars: 0, usd: 0, noCompletadas: 0 };
+    for (const id of new Set([...comp.values()].map((x) => x.ordenId).filter(Boolean))) {
+      const o = ordenPorId.get(id);
+      if (!o) continue;
+      if (o.status === 'COMPLETED') {
+        bs.completadas++;
+        bs.ars += o.ars;
+        bs.usd += o.usd;
+      } else bs.noCompletadas++;
+    }
     const excepciones = datos.excepciones.filter((e) => e.lado === def.lado && ok(e.fecha));
     const [deb, cre] = [def.movs.find((m) => m.tipo === 'debito').cod, def.movs.find((m) => m.tipo === 'credito').cod];
     const colores = { ops: ops.diferencias ? 'err' : 'ok' };
-    return { por, ops, colores, excepciones, deb, cre };
+    return { por, ops, bs, colores, excepciones, deb, cre };
   }
 
   function semaforoExtra(ind) {
     const rojos = [];
     if (ind.ops.diferencias) rojos.push(`${ind.ops.diferencias} operación(es) con diferencias`);
     if (ind.ops.sinOperacion) rojos.push(`${ind.ops.sinOperacion} sin operación en BankService`);
+    if (ind.bs && ind.bs.noCompletadas) rojos.push(`${ind.bs.noCompletadas} orden(es) de BankService que no están COMPLETED`);
     return { color: rojos.length ? 'rojo' : 'verde', motivos: rojos.length ? rojos : ['Todo OK'] };
   }
 
