@@ -277,13 +277,10 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
     const puntos = (c) => (claseDe.get(c.o.id) === 'extra' ? 2 : 0) + (side && c.o.side === side ? 1 : 0);
     return cands.reduce((mejor, c) => (puntos(c) > puntos(mejor) ? c : mejor));
   };
-  // Sección 25034/25035 de un movimiento: la del side de su orden si la orden se concilia
-  // acá; si no (sin orden, con 25001-25012, FAILED o en revisión), la que indican la
-  // moneda y el tipo de movimiento.
-  const ladoExtraDe = (o, movcod, moneda) => {
-    if (o && claseDe.get(o.id) === 'extra' && extraDeSide.has(o.side)) return extraDeSide.get(o.side).lado;
-    return (extraDeSide.get(sideDeMov(movcod, moneda)) || {}).lado || '';
-  };
+  // Sección 25034/25035 de un movimiento: siempre la que indican su moneda y su tipo
+  // (débito en dólares o crédito en pesos: compra del banco; débito en pesos o crédito
+  // en dólares: venta del banco), tenga o no orden y sea cual sea el side de la orden.
+  const ladoExtraDe = (o, movcod, moneda) => (extraDeSide.get(sideDeMov(movcod, moneda)) || {}).lado || '';
   // Movimientos y pendientes 25034/25035 por comprobante, con su moneda: el side que
   // indican elige la orden.
   const extraPorComp = new Map();
@@ -412,7 +409,8 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
       r.extraPatas[pata.cod] = diferencias > d0 ? 'diferencia' : 'ok';
       for (const x of mvs) {
         x.clase = r.extraPatas[pata.cod];
-        x.enSeccion = true; // cruza por comprobante (o ticket) con una orden de esta sección
+        // Cruza por comprobante (o ticket) con una orden de esta sección y está en su moneda.
+        x.enSeccion = x.lado === def.lado;
       }
     }
     r.extraEstado = diferencias ? 'diferencia' : pendiente ? 'pendiente' : 'ok';

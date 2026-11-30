@@ -293,7 +293,9 @@ test('25034/25035: las órdenes sin 25001-25012 van a la sección de su side', (
   const ib = calculo.indicadoresExtra(r, null, defBuy, config.movsExtra);
   assert.deepStrictEqual([ib.bs.completadas, ib.bs.ok, ib.bs.diferencias, ib.bs.ars, ib.bs.usd], [6, 2, 4, 6 * 1600000, 6 * 1000]);
   assert.deepStrictEqual([ib.sinOperacion, ib.otras, ib.porTicket], [1, 1, 1]);
-  assert.deepStrictEqual([ib.por['25034|ARS'].n, ib.por['25034|USD'].n, ib.por['25035|ARS'].n, ib.por['25035|USD'].n], [6, 0, 1, 4]); // sin el 99 (sin operación) ni el 25035 de la 11 (otros)
+  assert.deepStrictEqual([ib.por['25034|ARS'].n, ib.por['25034|USD'].n, ib.por['25035|ARS'].n, ib.por['25035|USD'].n], [6, 0, 0, 4]); // sin el 99 (sin operación) ni el 25035 de la 11 (otros)
+  // El 25035 en pesos de la 43 (BUY) es de compra por su moneda: sale en la compra, no en la venta.
+  assert.strictEqual(r.extras.find((x) => x.comprobante === '43' && x.movcod === '25035').lado, 'EXTRA_COMPRA');
   assert.strictEqual(calculo.semaforoExtra(ib).color, 'rojo');
   const is = calculo.indicadoresExtra(r, '2026-10-01', defSell, config.movsExtra);
   assert.deepStrictEqual([is.bs.completadas, is.bs.ok, is.bs.sinRegistro, is.bs.pendientes], [3, 1, 1, 1]);
@@ -345,4 +347,13 @@ test('25034/25035: el indicador va en rojo si no coinciden los comprobantes aunq
   assert.strictEqual(compra.colores.deb, 'err');
   assert.strictEqual(compra.colores.cre, 'ok');
   assert.deepStrictEqual([compra.estadoPata['25034'].err, compra.bs.diferencias], [1, 1]);
+});
+
+test('25034/25035: cada movimiento sale en la compra o venta que indica su moneda', () => {
+  // Débito en pesos y crédito en dólares: venta del banco, aunque coincida con una orden SELL.
+  const r = conciliar({
+    movimientos: [extra('6100', '25034', '0', 1600000), extra('6100', '25035', '2', 1000), extra('6200', '25034', '0', 1600000), extra('6202', '25035', '2', 1000)],
+    pendientes: [], ordenes: [o('6100', { side: 'SELL' })], config,
+  });
+  assert.deepStrictEqual(r.extras.map((x) => x.lado), ['EXTRA_VENTA', 'EXTRA_VENTA', 'EXTRA_VENTA', 'EXTRA_VENTA']);
 });
