@@ -162,7 +162,6 @@ function generarReporte({ datos, dia, usuario, ahora = new Date() }) {
     excExtra.push(...ie.excepciones);
     titulo(def.titulo, calculo.semaforoExtra(ie));
     const { bs, colores } = ie;
-    const otraMon = (mon) => (mon === 'USD' ? 'ARS' : 'USD');
     const fila = (cod, nombre, mon, color) => {
       const x = ie.por[`${cod}|${mon}`] || { n: 0, importe: 0 };
       return [`${cod} ${nombre} · ${mon === 'USD' ? 'USD' : 'pesos'}`, fmtNum(x.n), dinero(mon, x.importe), color || ''];
@@ -175,8 +174,7 @@ function generarReporte({ datos, dia, usuario, ahora = new Date() }) {
     ]);
     grilla([
       fila(ie.deb, 'Débito', def.monedaDebito, colores.deb), fila(ie.cre, 'Crédito', def.monedaCredito, colores.cre),
-      fila(ie.deb, 'Débito', otraMon(def.monedaDebito)), fila(ie.cre, 'Crédito', otraMon(def.monedaCredito)),
-    ]);
+    ], 2);
     grilla([
       ['Órdenes OK en IBS', fmtNum(bs.ok), `de ${fmtNum(bs.completadas)} COMPLETED${ie.porTicket ? ` · ${fmtNum(ie.porTicket)} por ticket` : ''}`, colores.ok],
       ['Órdenes con débito pendiente', fmtNum(bs.pendientes), '', colores.pendientes],
