@@ -24,7 +24,7 @@
     return d.toISOString().slice(0, 10);
   };
   const esc = (v) => escapeHtml(v == null ? '' : String(v));
-  const NOMBRE_LADO = { BUY: 'Compra de USD', SELL: 'Venta de USD' };
+  const NOMBRE_LADO = { BUY: 'Compra de USD', SELL: 'Venta de USD', EXTRA: 'Débito/crédito 25034/25035' };
 
   const tile = (titulo, valor, detalle, clase, tooltip) =>
     `<div class="tcc-tile ${clase || ''}"${tooltip ? ` title="${esc(tooltip)}"` : ''}><div class="t">${esc(titulo)}</div><div class="v">${valor}</div>${detalle ? `<div class="d">${detalle}</div>` : ''}</div>`;
@@ -163,7 +163,8 @@
   }
 
   const indicadoresDe = () => estado.datos.lados.map((l) => ({ l, ind: C.indicadores(estado.datos, estado.dia, l) }));
-  const excepcionesDelDia = () => indicadoresDe().flatMap(({ ind }) => ind.excepciones);
+  const indicadoresExtra = () => (estado.datos.extrasDef ? C.indicadoresExtra(estado.datos, estado.dia, estado.datos.extrasDef) : null);
+  const excepcionesDelDia = () => [...indicadoresDe().flatMap(({ ind }) => ind.excepciones), ...((indicadoresExtra() || {}).excepciones || [])];
 
   function prepararFiltros() {
     const sel = $('fxExcTipo');
@@ -205,6 +206,30 @@
       (ind.posteriores ? `<p class="tcc-suave">Incluye ${fmtNum(ind.posteriores)} movimiento(s) imputados en fechas posteriores, sumados en el día de su orden.</p>` : '');
   }
 
+  // 25034 (débito) / 25035 (crédito): cambio de moneda, débito en una moneda y crédito
+  // en la otra, en las Cajas de Ahorro del cliente.
+  function htmlExtra() {
+    const def = estado.datos.extrasDef;
+    const ind = indicadoresExtra();
+    if (!def || !ind) return '';
+    const s = C.semaforoExtra(ind);
+    const tit = `${ETIQUETAS[s.color]}\n${s.motivos.join('\n')}`;
+    const t = (cod, nombre, mon) => {
+      const x = ind.por[`${cod}|${mon}`] || { n: 0, importe: 0 };
+      return tile(`${cod} ${nombre} · ${mon === 'USD' ? 'USD' : 'pesos'}`, fmtNum(x.n), dinero(mon, x.importe));
+    };
+    const deb = def.movs.find((m) => m.tipo === 'debito');
+    const cre = def.movs.find((m) => m.tipo === 'credito');
+    return `<h3><span class="tcc-semaforo ${s.color}" role="img" title="${esc(tit)}" aria-label="${esc(tit)}"></span>${esc(def.titulo)}</h3>` +
+      `<div class="tcc-grilla">` + t(deb.cod, deb.nombre, 'ARS') + t(deb.cod, deb.nombre, 'USD') + t(cre.cod, cre.nombre, 'ARS') + t(cre.cod, cre.nombre, 'USD') + `</div>` +
+      `<div class="tcc-grilla" style="margin-top: 10px;">` +
+      tile('Operaciones (comprobantes)', fmtNum(ind.ops.total), ind.ops.porTicket ? `${fmtNum(ind.ops.porTicket)} encontradas por ticket` : '') +
+      tile('Operaciones OK', fmtNum(ind.ops.ok), 'débito y crédito en monedas distintas, por el importe de la orden', ind.ops.total ? 'ok' : '') +
+      tile('Operaciones con diferencias', fmtNum(ind.ops.diferencias), 'ver Excepciones a revisar', ind.ops.diferencias ? 'err' : 'ok') +
+      tile('Sin operación en BankService', fmtNum(ind.ops.sinOperacion), 'ni por comprobante ni por ticket', ind.ops.sinOperacion ? 'err' : 'ok') +
+      `</div>`;
+  }
+
   const ETIQUETAS = { verde: 'Verde: todo OK', amarillo: 'Amarillo: débitos pendientes o a revisar', rojo: 'Rojo: hay diferencias' };
   function pintar() {
     const d = estado.datos;
@@ -217,7 +242,7 @@
       const s = C.semaforo(ind, l);
       const etiqueta = `${ETIQUETAS[s.color]}. ${s.motivos.join('. ')}`;
       return `<h3><span class="tcc-semaforo ${s.color}" role="img" title="${esc(`${ETIQUETAS[s.color]}\n${s.motivos.join('\n')}`)}" aria-label="${esc(etiqueta)}"></span>${esc(l.titulo)}</h3>` + htmlLado(l, ind);
-    }).join('');
+    }).join('') + htmlExtra();
     pintarPeriodo();
     pintarExcepciones();
   }
@@ -524,6 +549,7 @@
   $('fxSoloProblemas').addEventListener('change', pintarPeriodo);
   $('fxGraficoLado').addEventListener('change', pintarPeriodo);
   $('fxExcTipo').addEventListener('change', pintarExcepciones);
+  if (!$('fxExcLado').querySelector('option[value="EXTRA"]')) $('fxExcLado').insertAdjacentHTML('beforeend', '<option value="EXTRA">Débito/crédito 25034/25035</option>');
   $('fxExcLado').addEventListener('change', pintarExcepciones);
   $('fxExcBuscar').addEventListener('input', pintarExcepciones);
   $('fxExcCsvBtn').addEventListener('click', exportarExcepciones);

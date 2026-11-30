@@ -1371,6 +1371,13 @@ contra los movimientos 25001 a 25012 de IBS y los débitos pendientes.
   con los gráficos de órdenes e importe por fecha y el saldo de pendientes; y las
   excepciones (filtro por tipo y operación, CSV y reporte PDF con SHA-256, copia en
   `files/reportes-fx/`).
+- **Débitos y créditos 25034 / 25035** (cambio de moneda): sección aparte, debajo
+  de compra y venta. Por cada operación tiene que haber un débito 25034 en una
+  moneda y un crédito 25035 en la otra, con el mismo comprobante, en las Cajas de
+  Ahorro del cliente y por el importe de la orden en cada moneda. La orden se busca
+  por comprobante (receiptNumber) y, si no está, por el número de ticket
+  (ticketNumber). Indicadores por movimiento y moneda, operaciones OK, con
+  diferencias y sin operación en BankService.
 - **API**: `POST /api/fx/bankservice`, `GET /api/fx/cargas`, `GET /api/fx/datos`,
   `GET /api/fx/historia`, `GET /api/fx/reporte`.
 

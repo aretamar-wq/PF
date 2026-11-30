@@ -110,7 +110,7 @@ async function cargar(rootDir, archivos, usuario, ahora) {
   return resultados;
 }
 
-const COLS = 'id, comprobante, status, side, ars, usd, creada, fecha_operacion, customer_cuit, customer_nombre, fail_reason';
+const COLS = 'id, comprobante, ticket, status, side, ars, usd, creada, fecha_operacion, customer_cuit, customer_nombre, fail_reason';
 
 // Concilia un día (desde, hasta exclusiva).
 async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriados }) {
@@ -135,7 +135,8 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
   // ceros a la izquierda. Si la orden está, se concilia con ella (se desestima como
   // "sin operación"); si no está, queda como diferencia.
   const conOrden = new Set(ordenes.map((o) => o.comprobante));
-  const sinOrden = [...new Set(mov.movimientos.map((m) => m.comprobante))].filter((c) => c && !conOrden.has(c));
+  const codExtra = new Set((config.extras || { movs: [] }).movs.map((m) => m.cod));
+  const sinOrden = [...new Set(mov.movimientos.filter((m) => !codExtra.has(m.movcod)).map((m) => m.comprobante))].filter((c) => c && !conOrden.has(c));
   if (sinOrden.length > 0) {
     const encontradas = [];
     for (let i = 0; i < sinOrden.length; i += 500) {
@@ -148,6 +149,27 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
     const noFiguran = sinOrden.filter((c) => !halladas.has(c));
     avisos.push(`IBS: ${sinOrden.length} comprobante(s) con movimientos sin orden se verificaron en la base de BankService FX: ` +
       `${halladas.size} figuran (se concilian con su orden) y ${noFiguran.length} no figuran (quedan como diferencia${noFiguran.length ? `: ${noFiguran.slice(0, 20).join(', ')}${noFiguran.length > 20 ? '…' : ''}` : ''}).`);
+  }
+  // 25034 / 25035: la orden se busca por comprobante (receiptNumber) y, si no está, por
+  // ticket (ticketNumber), en la base y de cualquier fecha.
+  {
+    const conTicket = new Set(ordenes.map((o) => o.ticket).filter(Boolean));
+    const conComp = new Set(ordenes.map((o) => o.comprobante));
+    const extrasSin = [...new Set(mov.movimientos.filter((m) => codExtra.has(m.movcod)).map((m) => m.comprobante))].filter((c) => /^\d+$/.test(c) && !conComp.has(c) && !conTicket.has(c));
+    const encontradas = [];
+    for (let i = 0; i < extrasSin.length; i += 500) {
+      const lote = extrasSin.slice(i, i + 500);
+      const ph = lote.map(() => '?').join(', ');
+      encontradas.push(...(await db().query(rootDir, `SELECT ${COLS} FROM fx_ordenes WHERE TRIM(LEADING '0' FROM comprobante) IN (${ph}) OR TRIM(LEADING '0' FROM ticket) IN (${ph})`, [...lote, ...lote])));
+    }
+    const ids = new Set(ordenes.map((o) => o.id));
+    ordenes.push(...aDiaHabil(bankservice.ordenesDesdeFilas(encontradas), feriados).filter((o) => !ids.has(o.id)));
+    const ya = new Set([...ordenes.map((o) => o.comprobante), ...ordenes.map((o) => o.ticket).filter(Boolean)]);
+    const noFiguran = extrasSin.filter((c) => !ya.has(c));
+    if (extrasSin.length > 0) {
+      avisos.push(`IBS: ${extrasSin.length} comprobante(s) de 25034/25035 se buscaron en BankService FX por receiptNumber y ticketNumber: ` +
+        `${extrasSin.length - noFiguran.length} figuran y ${noFiguran.length} no figuran${noFiguran.length ? ` (${noFiguran.slice(0, 20).join(', ')}${noFiguran.length > 20 ? '…' : ''})` : ''}.`);
+    }
   }
   if (ordenes.length === 0) avisos.push('No hay órdenes de BankService FX en la base para ese día: cargá el archivo.');
 
@@ -182,7 +204,7 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
 
   const r = conciliar({ movimientos: mov.movimientos, pendientes: pend.pendientes, ordenes, config });
   await completarCuentas(querySybase, r.excepciones, avisos);
-  return { rango: { desde, hasta }, generado: ahora, lados: config.lados, ultimaCarga: await ultimaCarga(rootDir), avisos, ...r };
+  return { rango: { desde, hasta }, generado: ahora, lados: config.lados, extrasDef: config.extras, ultimaCarga: await ultimaCarga(rootDir), avisos, ...r };
 }
 
 // Historia: un registro por día y lado (lo último conciliado).
