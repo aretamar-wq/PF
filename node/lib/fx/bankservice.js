@@ -169,6 +169,7 @@ function ordenesDesdeFilas(filas) {
   return filas.map((f) => ({
     id: String(f.id),
     comprobante: String(f.comprobante || '').replace(/^0+(?=\d)/, ''), // IBS no tiene ceros a la izquierda
+    ticket: String(f.ticket || '').trim().replace(/^0+(?=\d)/, ''),
     status: f.status,
     side: f.side,
     ars: Math.round(Number(f.ars) * 100),

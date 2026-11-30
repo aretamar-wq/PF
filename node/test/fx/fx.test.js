@@ -238,3 +238,34 @@ test('COMPLETED sin registro en IBS: un renglón por cada pata', () => {
   const ind = calculo.indicadores({ ...r, lados: config.lados }, '2026-11-04', config.lados[0]);
   assert.strictEqual(ind.bs.sinRegistro, 1);
 });
+
+// 25034 (débito) / 25035 (crédito): cambio de moneda en las Cajas de Ahorro del cliente.
+const extra = (comp, cod, moncod, importe, x = {}) => ({ usuario: '123123123', sistcod: '5', moncod, cuecod: moncod === '2' ? '5002' : '5000', fecha: '2026-11-04', comprobante: comp, movcod: cod, signo: 1, importe, ...x });
+
+test('25034/25035: débito en una moneda y crédito en la otra, por el importe de la orden', () => {
+  const r = conciliar({
+    movimientos: [
+      extra('40', '25034', '0', 1600000), extra('40', '25035', '2', 1000), // OK: por comprobante
+      extra('T41', '25034', '2', 1000), extra('T41', '25035', '0', 1600000), // OK: por ticket
+      extra('42', '25034', '0', 1600000), // falta el crédito
+      extra('43', '25034', '0', 1600000), extra('43', '25035', '0', 1600000), // misma moneda
+      extra('44', '25034', '0', 1500000), extra('44', '25035', '2', 1000), // importe distinto a la orden
+      extra('99', '25034', '0', 100), extra('99', '25035', '2', 1), // sin orden en BankService
+      extra('45', '25034', '0', 1600000, { sistcod: '3' }), extra('45', '25035', '2', 1000), // fuera de la Caja de Ahorro
+    ],
+    pendientes: [],
+    ordenes: [o('40'), o('41', { ticket: 'T41' }), o('42'), o('43'), o('44'), o('45')].map((x) => ({ ...x, fecha: '2026-10-01' })),
+    config,
+  });
+  const tipos = r.excepciones.filter((e) => e.lado === 'EXTRA').map((e) => `${e.comprobante}|${e.tipo}`).sort();
+  assert.deepStrictEqual(tipos, [
+    `42|${TIPOS.EXTRA_FALTA}`, `43|${TIPOS.EXTRA_MONEDA}`, `44|${TIPOS.EXTRA_IMPORTE}`, `45|${TIPOS.EXTRA_CUENTA}`, `99|${TIPOS.EXTRA_SIN_OPERACION}`,
+  ].sort());
+  // No ensucian la compra y la venta.
+  assert.ok(!r.excepciones.some((e) => [TIPOS.OTRO_LADO, TIPOS.SIN_OPERACION, TIPOS.FALTAN].includes(e.tipo)));
+  const ind = calculo.indicadoresExtra(r, '2026-11-04', config.extras);
+  assert.deepStrictEqual(ind.ops, { total: 7, ok: 2, diferencias: 5, sinOperacion: 1, porTicket: 1 });
+  assert.deepStrictEqual([ind.por['25034|ARS'].n, ind.por['25034|USD'].n, ind.por['25035|ARS'].n, ind.por['25035|USD'].n], [6, 1, 2, 4]);
+  assert.strictEqual(calculo.semaforoExtra(ind).color, 'rojo');
+  assert.strictEqual(r.extras.find((x) => x.comprobante === 'T41').encontradoPor, 'ticket');
+});

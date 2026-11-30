@@ -12,7 +12,7 @@ const calculo = require('../../../wwwroot/fx-calculo');
 const M = 40;
 const COLORES = { verde: '#2e9d6b', amarillo: '#f0b429', rojo: '#d92d20' };
 const ETIQUETA = { verde: 'Verde: todo OK', amarillo: 'Amarillo: débitos pendientes o a revisar', rojo: 'Rojo: hay diferencias' };
-const NOMBRE_LADO = { BUY: 'Compra de USD', SELL: 'Venta de USD' };
+const NOMBRE_LADO = { BUY: 'Compra de USD', SELL: 'Venta de USD', EXTRA: '25034/25035' };
 
 const fmtNum = (v) => Number(v || 0).toLocaleString('es-AR');
 const fmtImp = (c) => (Number(c || 0) / 100).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -154,7 +154,29 @@ function generarReporte({ datos, dia, usuario, ahora = new Date() }) {
     ], 3);
   }
 
-  const excepciones = lados.flatMap(({ ind }) => ind.excepciones);
+  // 25034 / 25035 (cambio de moneda)
+  let excExtra = [];
+  if (datos.extrasDef) {
+    const def = datos.extrasDef;
+    const ie = calculo.indicadoresExtra(datos, dia, def);
+    excExtra = ie.excepciones;
+    titulo(def.titulo, calculo.semaforoExtra(ie));
+    const fila = (m, mon) => {
+      const x = ie.por[`${m.cod}|${mon}`] || { n: 0, importe: 0 };
+      return [`${m.cod} ${m.nombre} · ${mon === 'USD' ? 'USD' : 'pesos'}`, fmtNum(x.n), dinero(mon, x.importe)];
+    };
+    const deb = def.movs.find((m) => m.tipo === 'debito');
+    const cre = def.movs.find((m) => m.tipo === 'credito');
+    grilla([fila(deb, 'ARS'), fila(deb, 'USD'), fila(cre, 'ARS'), fila(cre, 'USD')]);
+    grilla([
+      ['Operaciones (comprobantes)', fmtNum(ie.ops.total), ie.ops.porTicket ? `${fmtNum(ie.ops.porTicket)} por ticket` : ''],
+      ['Operaciones OK', fmtNum(ie.ops.ok), '', ie.ops.total ? 'ok' : ''],
+      ['Operaciones con diferencias', fmtNum(ie.ops.diferencias), '', ie.ops.diferencias ? 'err' : 'ok'],
+      ['Sin operación en BankService', fmtNum(ie.ops.sinOperacion), '', ie.ops.sinOperacion ? 'err' : 'ok'],
+    ]);
+  }
+
+  const excepciones = [...lados.flatMap(({ ind }) => ind.excepciones), ...excExtra];
   titulo(`Excepciones a revisar (${fmtNum(excepciones.length)})`);
   if (excepciones.length === 0) {
     parrafo('Sin excepciones.', 8.5);
