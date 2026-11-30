@@ -219,8 +219,7 @@
       const x = ind.por[`${cod}|${mon}`] || { n: 0, importe: 0 };
       const tip = color ? `BankService espera ${fmtNum(esperado[cod].n)} por ${dinero(mon, esperado[cod].importe)}` : '';
       const e = ind.estadoPata[cod];
-      const mal = e.err + e.movsMal;
-      const det = `${dinero(mon, x.importe)}${mal ? ` · ${fmtNum(mal)} sin coincidir por comprobante` : ''}${e.warn ? ` · ${fmtNum(e.warn)} pendiente(s)` : ''}`;
+      const det = `${dinero(mon, x.importe)} · de ${fmtNum(esperado[cod].n)} esperados${e.err ? ` · ${fmtNum(e.err)} orden(es) con diferencias` : ''}${e.warn ? ` · ${fmtNum(e.warn)} pendiente(s)` : ''}`;
       return tile(`${cod} ${nombre} · ${nombreMon(mon)}`, fmtNum(x.n), det, color || '', tip);
     };
     const tc = bs.usd ? Math.round((bs.ars / bs.usd) * 100) : 0;

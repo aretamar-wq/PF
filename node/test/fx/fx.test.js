@@ -293,7 +293,7 @@ test('25034/25035: las órdenes sin 25001-25012 van a la sección de su side', (
   const ib = calculo.indicadoresExtra(r, null, defBuy, config.movsExtra);
   assert.deepStrictEqual([ib.bs.completadas, ib.bs.ok, ib.bs.diferencias, ib.bs.ars, ib.bs.usd], [6, 2, 4, 6 * 1600000, 6 * 1000]);
   assert.deepStrictEqual([ib.sinOperacion, ib.otras, ib.porTicket], [1, 1, 1]);
-  assert.deepStrictEqual([ib.por['25034|ARS'].n, ib.por['25034|USD'].n, ib.por['25035|ARS'].n, ib.por['25035|USD'].n], [7, 0, 1, 5]);
+  assert.deepStrictEqual([ib.por['25034|ARS'].n, ib.por['25034|USD'].n, ib.por['25035|ARS'].n, ib.por['25035|USD'].n], [6, 0, 1, 4]); // sin el 99 (sin operación) ni el 25035 de la 11 (otros)
   assert.strictEqual(calculo.semaforoExtra(ib).color, 'rojo');
   const is = calculo.indicadoresExtra(r, '2026-10-01', defSell, config.movsExtra);
   assert.deepStrictEqual([is.bs.completadas, is.bs.ok, is.bs.sinRegistro, is.bs.pendientes], [3, 1, 1, 1]);
@@ -306,7 +306,7 @@ test('25034/25035 sin orden en BankService: débito en USD y crédito en pesos v
   const r = conciliar({ movimientos: [extra('777', '25034', '2', 1000), extra('777', '25035', '0', 1600000), extra('778', '25034', '0', 1600000), extra('778', '25035', '2', 1000)], pendientes: [], ordenes: [], config });
   assert.deepStrictEqual(r.extras.map((x) => [x.comprobante, x.movcod, x.lado]), [['777', '25034', 'EXTRA_COMPRA'], ['777', '25035', 'EXTRA_COMPRA'], ['778', '25034', 'EXTRA_VENTA'], ['778', '25035', 'EXTRA_VENTA']]);
   const compra = calculo.indicadoresExtra(r, '2026-11-04', config.extras.find((e) => e.titulo.includes('Compra')), config.movsExtra);
-  assert.deepStrictEqual([compra.sinOperacion, compra.por['25034|USD'].n, compra.por['25035|ARS'].n], [1, 1, 1]);
+  assert.deepStrictEqual([compra.sinOperacion, compra.por['25034|USD'].n, compra.por['25035|ARS'].n], [1, 0, 0]); // sin orden: solo en "sin operación"
   assert.strictEqual(config.lados.find((l) => l.lado === 'SELL').titulo, 'IBS - FX Compra de USD (25007 - 25012)');
 });
 
@@ -340,8 +340,9 @@ test('25034/25035: el indicador va en rojo si no coinciden los comprobantes aunq
     config,
   });
   const compra = calculo.indicadoresExtra(r, null, config.extras.find((e) => e.side === 'SELL'), config.movsExtra);
-  assert.deepStrictEqual([compra.por['25034|USD'].n, compra.esperado['25034'].n], [1, 1]);
+  // El 999 no cruza con ninguna orden: no suma en 25034 Débito · USD, va en "sin operación".
+  assert.deepStrictEqual([compra.por['25034|USD'].n, compra.esperado['25034'].n, compra.sinOperacion], [0, 1, 1]);
   assert.strictEqual(compra.colores.deb, 'err');
   assert.strictEqual(compra.colores.cre, 'ok');
-  assert.deepStrictEqual([compra.estadoPata['25034'].err, compra.estadoPata['25034'].movsMal], [1, 1]);
+  assert.deepStrictEqual([compra.estadoPata['25034'].err, compra.bs.diferencias], [1, 1]);
 });
