@@ -24,7 +24,7 @@
     return d.toISOString().slice(0, 10);
   };
   const esc = (v) => escapeHtml(v == null ? '' : String(v));
-  const NOMBRE_LADO = { BUY: 'Compra de USD', SELL: 'Venta de USD', EXTRA_BUY: 'Compra (25034/25035)', EXTRA_SELL: 'Venta (25034/25035)' };
+  const NOMBRE_LADO = { BUY: 'Compra de USD', SELL: 'Venta de USD', EXTRA_COMPRA: 'Compra (25034/25035)', EXTRA_VENTA: 'Venta (25034/25035)' };
 
   const tile = (titulo, valor, detalle, clase, tooltip) =>
     `<div class="tcc-tile ${clase || ''}"${tooltip ? ` title="${esc(tooltip)}"` : ''}><div class="t">${esc(titulo)}</div><div class="v">${valor}</div>${detalle ? `<div class="d">${detalle}</div>` : ''}</div>`;
@@ -567,7 +567,7 @@
   $('fxSoloProblemas').addEventListener('change', pintarPeriodo);
   $('fxGraficoLado').addEventListener('change', pintarPeriodo);
   $('fxExcTipo').addEventListener('change', pintarExcepciones);
-  for (const v of ['EXTRA_BUY', 'EXTRA_SELL']) {
+  for (const v of ['EXTRA_COMPRA', 'EXTRA_VENTA']) {
     if (!$('fxExcLado').querySelector(`option[value="${v}"]`)) $('fxExcLado').insertAdjacentHTML('beforeend', `<option value="${v}">${NOMBRE_LADO[v]}</option>`);
   }
   $('fxExcLado').addEventListener('change', pintarExcepciones);
