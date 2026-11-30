@@ -60,11 +60,6 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
   // Por número de ticket (ticketNumber): para los 25034/25035 que no están por comprobante.
   const opsTicket = new Map();
   for (const o of ordenes) if (o.ticket && !opsTicket.has(o.ticket)) opsTicket.set(o.ticket, o);
-  const ordenDeExtra = (comprobante) => {
-    if (ops.has(comprobante)) return { o: ops.get(comprobante), por: 'comprobante' };
-    if (opsTicket.has(comprobante)) return { o: opsTicket.get(comprobante), por: 'ticket' };
-    return { o: null, por: '' };
-  };
   const monedaDe = (moncod) => Object.keys(config.monedas || {}).find((k) => String(config.monedas[k]) === String(Number(moncod))) || String(moncod);
   const delPeriodo = movimientos.filter((m) => !m.posterior);
   const mayorComprobante = delPeriodo.reduce((max, m) => Math.max(max, Number(m.comprobante) || 0), 0);
@@ -260,18 +255,47 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
       exc(TIPOS.MANUAL, { comprobante, lado: m0.lado, cuit: o ? o.cuit : '', cuenta: manuales[0].cuecod, moneda: manuales[0].monedaEsperada, fecha: m0.fechaFiltro, importe: manuales[0].importe, usuario: manuales[0].usuario, estadoBs: o ? o.status : '', detalle: `${manuales.length} movimiento(s) cargado(s) por el usuario ${manuales[0].usuario} (no es de proceso): ${manuales.map((m) => m.movcod).join(', ')}. Informativo.` });
     }
   }
-  // Sección 25034/25035 de un movimiento: la del side de su orden o, sin orden, la que
-  // indica la moneda (débito en pesos / crédito en dólares: el cliente compra USD (BUY),
-  // venta del banco; al revés, compra del banco).
-  const ladoExtraDe = (o, movcod, moneda) => {
-    if (o && extraDeSide.has(o.side)) return extraDeSide.get(o.side).lado;
-    const clienteCompra = (movcod === (mx || {}).debito.cod) === (moneda === 'ARS');
-    return (extraDeSide.get(clienteCompra ? 'BUY' : 'SELL') || {}).lado || '';
+  // Side que indica la moneda de un 25034/25035: débito en pesos o crédito en dólares es
+  // un BUY del cliente (venta del banco); débito en dólares o crédito en pesos, un SELL
+  // (compra del banco).
+  const sideDeMov = (movcod, moneda) => ((movcod === (mx || {}).debito.cod) === (moneda === 'ARS') ? 'BUY' : 'SELL');
+  const sideDeMovs = (lista) => {
+    const sides = new Set(lista.map((x) => sideDeMov(x.movcod, x.moneda)));
+    return sides.size === 1 ? [...sides][0] : '';
   };
+  const claseDe = new Map(clasificadas.map((r) => [r.id, r.clase]));
+  // Orden de un comprobante de 25034/25035: por comprobante (receiptNumber) o por ticket
+  // (ticketNumber). Si los dos números corresponden a órdenes distintas se elige la que
+  // se concilia en esta sección (COMPLETED sin 25001-25012) y cuyo side coincide con las
+  // monedas de los movimientos; así un número de ticket que coincide con el comprobante
+  // de otra orden no se cruza con la equivocada.
+  const elegirOrden = (comprobante, side) => {
+    const cands = [];
+    if (ops.has(comprobante)) cands.push({ o: ops.get(comprobante), por: 'comprobante' });
+    if (opsTicket.has(comprobante) && !cands.some((c) => c.o.id === opsTicket.get(comprobante).id)) cands.push({ o: opsTicket.get(comprobante), por: 'ticket' });
+    if (cands.length === 0) return { o: null, por: '' };
+    const puntos = (c) => (claseDe.get(c.o.id) === 'extra' ? 2 : 0) + (side && c.o.side === side ? 1 : 0);
+    return cands.reduce((mejor, c) => (puntos(c) > puntos(mejor) ? c : mejor));
+  };
+  // Sección 25034/25035 de un movimiento: la del side de su orden si la orden se concilia
+  // acá; si no (sin orden, con 25001-25012, FAILED o en revisión), la que indican la
+  // moneda y el tipo de movimiento.
+  const ladoExtraDe = (o, movcod, moneda) => {
+    if (o && claseDe.get(o.id) === 'extra' && extraDeSide.has(o.side)) return extraDeSide.get(o.side).lado;
+    return (extraDeSide.get(sideDeMov(movcod, moneda)) || {}).lado || '';
+  };
+  // Movimientos y pendientes 25034/25035 por comprobante, con su moneda: el side que
+  // indican elige la orden.
+  const extraPorComp = new Map();
+  for (const m of [...movsExtra, ...pendientes.filter((p) => codExtra.has(p.movcod))]) {
+    if (!extraPorComp.has(m.comprobante)) extraPorComp.set(m.comprobante, []);
+    extraPorComp.get(m.comprobante).push({ movcod: m.movcod, moneda: monedaDe(m.moncod) });
+  }
+  const ordenDeComp = new Map([...extraPorComp].map(([c, lista]) => [c, elegirOrden(c, sideDeMovs(lista))]));
   // Débitos pendientes sin orden COMPLETED.
   const pendientesOut = pendientes.map((p) => {
     const esExtra = codExtra.has(p.movcod);
-    const o = esExtra ? ordenDeExtra(p.comprobante).o : ops.get(p.comprobante);
+    const o = esExtra ? ordenDeComp.get(p.comprobante).o : ops.get(p.comprobante);
     const ok = !!(o && o.status === 'COMPLETED');
     const ladoP = esExtra ? ladoExtraDe(o, p.movcod, monedaDe(p.moncod)) : (ladoDeMov.get(p.movcod) || {}).lado || '';
     if (!ok) {
@@ -287,7 +311,7 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
   // por el importe de la orden en su moneda. La orden se busca por comprobante y, si no
   // está, por ticket.
   const extras = movsExtra.map((m) => {
-    const { o, por } = ordenDeExtra(m.comprobante);
+    const { o, por } = ordenDeComp.get(m.comprobante);
     const moneda = monedaDe(m.moncod);
     return {
       ...m,
@@ -313,7 +337,7 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
   const pendExtraPorOrden = new Map();
   for (const p of pendientes) {
     if (!codExtra.has(p.movcod)) continue;
-    const { o } = ordenDeExtra(p.comprobante);
+    const { o } = ordenDeComp.get(p.comprobante);
     if (!o) continue;
     if (!pendExtraPorOrden.has(o.id)) pendExtraPorOrden.set(o.id, []);
     pendExtraPorOrden.get(o.id).push(p);
@@ -390,8 +414,8 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
     if (!r || r.clase === 'extra') continue;
     const x0 = lista[0];
     const base = { comprobante: x0.comprobante, lado: x0.lado, titular: r.nombre || '', cuit: r.cuit, cuenta: x0.cuecod, moneda: x0.moneda, fecha: x0.fechaFiltro, importe: x0.importe, usuario: x0.usuario, estadoBs: r.status };
-    if (r.status !== 'COMPLETED') exc(r.status === 'FAILED' ? TIPOS.FAILED_CON_MOV : TIPOS.REVISION_CON_MOV, { ...base, detalle: `BankService la tiene ${r.status} e IBS tiene ${desc(lista)}.` });
-    else exc(TIPOS.EXTRA_DOBLE, { ...base, detalle: `La orden ya tiene sus movimientos 25001-25012 y además IBS tiene ${desc(lista)}.` });
+    if (r.status !== 'COMPLETED') exc(r.status === 'FAILED' ? TIPOS.FAILED_CON_MOV : TIPOS.REVISION_CON_MOV, { ...base, detalle: `El número coincide con la orden ${r.id} de BankService (por ${x0.encontradoPor === 'ticket' ? 'ticketNumber' : 'receiptNumber'}), que está ${r.status}, e IBS tiene ${desc(lista)}.` });
+    else exc(TIPOS.EXTRA_DOBLE, { ...base, detalle: `El número coincide con la orden ${r.id} de BankService (${r.side}, por ${x0.encontradoPor === 'ticket' ? 'ticketNumber' : 'receiptNumber'}), que ya tiene sus movimientos 25001-25012, y además IBS tiene ${desc(lista)}.` });
     for (const x of lista) x.clase = 'diferencia';
   }
   for (const [comprobante, lista] of extrasSinOrden) {

@@ -234,7 +234,7 @@
       tile('Órdenes con débito pendiente', fmtNum(bs.pendientes), '', colores.pendientes) +
       tile('Órdenes con diferencias', fmtNum(bs.diferencias + bs.sinRegistro), `${fmtNum(bs.diferencias)} con diferencias · ${fmtNum(bs.sinRegistro)} sin registro en IBS${bs.porContabilizar ? ` · ${fmtNum(bs.porContabilizar)} por contabilizar` : ''}`, colores.diferencias) +
       tile('25034/25035 sin operación en BankService', fmtNum(ind.sinOperacion), 'ni por comprobante ni por ticket', colores.sinOperacion) +
-      tile('Otros 25034/25035 a revisar', fmtNum(ind.otras), 'de órdenes con compra/venta, FAILED o en revisión', colores.otras) +
+      tile('Otros 25034/25035 a revisar', fmtNum(ind.otras), 'de órdenes que ya tienen 25001-25012, FAILED o en revisión (ver Excepciones)', colores.otras) +
       `</div>`;
   }
 
