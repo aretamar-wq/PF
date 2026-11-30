@@ -266,6 +266,8 @@ test('25034/25035: débito en una moneda y crédito en la otra, por el importe d
   const ind = calculo.indicadoresExtra(r, '2026-11-04', config.extras);
   assert.deepStrictEqual(ind.ops, { total: 7, ok: 2, diferencias: 5, sinOperacion: 1, porTicket: 1 });
   assert.deepStrictEqual([ind.por['25034|ARS'].n, ind.por['25034|USD'].n, ind.por['25035|ARS'].n, ind.por['25035|USD'].n], [6, 1, 2, 4]);
+  // Órdenes de BankService de esas operaciones: 40, 41 (ticket), 42, 43, 44, 45.
+  assert.deepStrictEqual(ind.bs, { completadas: 6, ars: 6 * 1600000, usd: 6 * 1000, noCompletadas: 0 });
   assert.strictEqual(calculo.semaforoExtra(ind).color, 'rojo');
   assert.strictEqual(r.extras.find((x) => x.comprobante === 'T41').encontradoPor, 'ticket');
 });

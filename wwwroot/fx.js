@@ -223,6 +223,7 @@
     return `<h3><span class="tcc-semaforo ${s.color}" role="img" title="${esc(tit)}" aria-label="${esc(tit)}"></span>${esc(def.titulo)}</h3>` +
       `<div class="tcc-grilla">` + t(deb.cod, deb.nombre, 'ARS') + t(deb.cod, deb.nombre, 'USD') + t(cre.cod, cre.nombre, 'ARS') + t(cre.cod, cre.nombre, 'USD') + `</div>` +
       `<div class="tcc-grilla" style="margin-top: 10px;">` +
+      tile('Órdenes COMPLETED en BankService', fmtNum(ind.bs.completadas), `${dinero('ARS', ind.bs.ars)} · ${dinero('USD', ind.bs.usd)}${ind.bs.noCompletadas ? ` · ${fmtNum(ind.bs.noCompletadas)} no COMPLETED` : ''}`, ind.bs.noCompletadas ? 'err' : '') +
       tile('Operaciones (comprobantes)', fmtNum(ind.ops.total), ind.ops.porTicket ? `${fmtNum(ind.ops.porTicket)} encontradas por ticket` : '') +
       tile('Operaciones OK', fmtNum(ind.ops.ok), 'débito y crédito en monedas distintas, por el importe de la orden', ind.ops.total ? 'ok' : '') +
       tile('Operaciones con diferencias', fmtNum(ind.ops.diferencias), 'ver Excepciones a revisar', ind.ops.diferencias ? 'err' : 'ok') +

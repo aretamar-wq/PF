@@ -169,11 +169,12 @@ function generarReporte({ datos, dia, usuario, ahora = new Date() }) {
     const cre = def.movs.find((m) => m.tipo === 'credito');
     grilla([fila(deb, 'ARS'), fila(deb, 'USD'), fila(cre, 'ARS'), fila(cre, 'USD')]);
     grilla([
+      ['Órdenes COMPLETED en BankService', fmtNum(ie.bs.completadas), `${dinero('ARS', ie.bs.ars)} · ${dinero('USD', ie.bs.usd)}${ie.bs.noCompletadas ? ` · ${fmtNum(ie.bs.noCompletadas)} no COMPLETED` : ''}`, ie.bs.noCompletadas ? 'err' : ''],
       ['Operaciones (comprobantes)', fmtNum(ie.ops.total), ie.ops.porTicket ? `${fmtNum(ie.ops.porTicket)} por ticket` : ''],
       ['Operaciones OK', fmtNum(ie.ops.ok), '', ie.ops.total ? 'ok' : ''],
       ['Operaciones con diferencias', fmtNum(ie.ops.diferencias), '', ie.ops.diferencias ? 'err' : 'ok'],
       ['Sin operación en BankService', fmtNum(ie.ops.sinOperacion), '', ie.ops.sinOperacion ? 'err' : 'ok'],
-    ]);
+    ], 5);
   }
 
   const excepciones = [...lados.flatMap(({ ind }) => ind.excepciones), ...excExtra];
