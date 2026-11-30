@@ -330,3 +330,18 @@ test('25034/25035: un ticket que coincide con el comprobante de otra orden no se
   const venta = calculo.indicadoresExtra(r, null, config.extras.find((e) => e.side === 'BUY'), config.movsExtra);
   assert.strictEqual(venta.otras, 0);
 });
+
+test('25034/25035: el indicador va en rojo si no coinciden los comprobantes aunque cuadren los totales', () => {
+  // La orden 400 (SELL) no tiene su 25034 en USD, pero hay otro 25034 USD por el mismo importe sin orden.
+  const r = conciliar({
+    movimientos: [...movsDe('10', 'BUY', 1600000, 1000), extra('400', '25035', '0', 1600000), extra('999', '25034', '2', 1000)],
+    pendientes: [],
+    ordenes: [o('10'), o('400', { side: 'SELL' })],
+    config,
+  });
+  const compra = calculo.indicadoresExtra(r, null, config.extras.find((e) => e.side === 'SELL'), config.movsExtra);
+  assert.deepStrictEqual([compra.por['25034|USD'].n, compra.esperado['25034'].n], [1, 1]);
+  assert.strictEqual(compra.colores.deb, 'err');
+  assert.strictEqual(compra.colores.cre, 'ok');
+  assert.deepStrictEqual([compra.estadoPata['25034'].err, compra.estadoPata['25034'].movsMal], [1, 1]);
+});
