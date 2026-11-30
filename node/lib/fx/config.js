@@ -4,9 +4,11 @@
 // (fx-orders-settlement-*.csv) contra los movimientos de IBS 25001 a 25012 y los
 // débitos pendientes. Importes en centavos.
 //
-// Cada orden COMPLETED genera 6 movimientos con su receiptNumber como comprobante:
-//   Compra de USD (BUY, el cliente paga pesos):   25001 a 25006
-//   Venta de USD (SELL, el cliente paga dólares): 25007 a 25012
+// Cada orden COMPLETED genera 6 movimientos con su receiptNumber como comprobante.
+// Compra y venta se nombran desde el banco (BankService informa el side desde el
+// cliente: un BUY del cliente es una venta del banco):
+//   Venta de USD del banco (BUY, el cliente paga pesos):    25001 a 25006
+//   Compra de USD del banco (SELL, el cliente paga dólares): 25007 a 25012
 // Los débitos al cliente que no se pueden hacer quedan en débitos pendientes.
 module.exports = {
   movimientos: ['25001', '25002', '25003', '25004', '25005', '25006', '25007', '25008', '25009', '25010', '25011', '25012', '25034', '25035'],
@@ -14,7 +16,7 @@ module.exports = {
   // orden COMPLETED se busca primero en sus movimientos de compra (25001-25006) o venta
   // (25007-25012); si no tiene ninguno, se concilia acá, según su side: un débito
   // 25034 y un crédito 25035 en las Cajas de Ahorro del cliente, el débito en la
-  // moneda que entrega (compra: pesos; venta: dólares) y el crédito en la que recibe,
+  // moneda que entrega y el crédito en la que recibe,
   // cada uno por el importe de la orden. La orden se busca por comprobante
   // (receiptNumber) y, si no está, por el número de ticket (ticketNumber).
   extras: [
@@ -31,7 +33,7 @@ module.exports = {
     {
       lado: 'BUY',
       clave: 'compra',
-      titulo: 'IBS - FX Compra de USD (25001 - 25006)',
+      titulo: 'IBS - FX Venta de USD (25001 - 25006)',
       movs: [
         { cod: '25001', moneda: 'ARS', titular: 'cocos', nombre: 'Cuenta Corriente 11000524 · pesos', cuentaFija: '11000524' },
         { cod: '25002', moneda: 'ARS', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · pesos' },
@@ -44,7 +46,7 @@ module.exports = {
     {
       lado: 'SELL',
       clave: 'venta',
-      titulo: 'IBS - FX Venta de USD (25007 - 25012)',
+      titulo: 'IBS - FX Compra de USD (25007 - 25012)',
       movs: [
         { cod: '25007', moneda: 'USD', titular: 'cocos', nombre: 'Cuenta Corriente 11000525 · USD', cuentaFija: '11000525' },
         { cod: '25008', moneda: 'USD', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · USD' },
