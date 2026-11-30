@@ -18,8 +18,12 @@ module.exports = {
   // cada uno por el importe de la orden. La orden se busca por comprobante
   // (receiptNumber) y, si no está, por el número de ticket (ticketNumber).
   extras: [
-    { lado: 'EXTRA_BUY', side: 'BUY', clave: 'compraExtra', titulo: 'IBS - FX Compra (25034 - 25035)', monedaDebito: 'ARS', monedaCredito: 'USD' },
-    { lado: 'EXTRA_SELL', side: 'SELL', clave: 'ventaExtra', titulo: 'IBS - FX Venta (25034 - 25035)', monedaDebito: 'USD', monedaCredito: 'ARS' },
+    // Compra y venta vistas desde el banco: BankService las informa desde el cliente,
+    // así que una venta (SELL) del cliente es una compra del banco y al revés.
+    // Compra del banco (SELL del cliente): el cliente entrega USD y recibe pesos.
+    { lado: 'EXTRA_COMPRA', side: 'SELL', clave: 'compraExtra', titulo: 'IBS - FX Compra (25034 - 25035)', monedaDebito: 'USD', monedaCredito: 'ARS' },
+    // Venta del banco (BUY del cliente): el cliente entrega pesos y recibe USD.
+    { lado: 'EXTRA_VENTA', side: 'BUY', clave: 'ventaExtra', titulo: 'IBS - FX Venta (25034 - 25035)', monedaDebito: 'ARS', monedaCredito: 'USD' },
   ],
   movsExtra: { debito: { cod: '25034', nombre: 'Débito' }, credito: { cod: '25035', nombre: 'Crédito' } },
 

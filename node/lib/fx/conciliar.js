@@ -261,11 +261,12 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
     }
   }
   // Sección 25034/25035 de un movimiento: la del side de su orden o, sin orden, la que
-  // indica la moneda (compra: débito en pesos / crédito en dólares; venta: al revés).
+  // indica la moneda (débito en pesos / crédito en dólares: el cliente compra USD (BUY),
+  // venta del banco; al revés, compra del banco).
   const ladoExtraDe = (o, movcod, moneda) => {
     if (o && extraDeSide.has(o.side)) return extraDeSide.get(o.side).lado;
-    const compra = (movcod === (mx || {}).debito.cod) === (moneda === 'ARS');
-    return (extraDeSide.get(compra ? 'BUY' : 'SELL') || {}).lado || '';
+    const clienteCompra = (movcod === (mx || {}).debito.cod) === (moneda === 'ARS');
+    return (extraDeSide.get(clienteCompra ? 'BUY' : 'SELL') || {}).lado || '';
   };
   // Débitos pendientes sin orden COMPLETED.
   const pendientesOut = pendientes.map((p) => {
@@ -281,8 +282,8 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
 
   // 25034 / 25035: cambio de moneda. Por cada orden COMPLETED asignada a esta sección
   // (sin movimientos de compra/venta), un débito 25034 en la moneda que entrega el
-  // cliente y un crédito 25035 en la que recibe (compra: débito en pesos, crédito en
-  // dólares; venta: al revés), en las Cajas de Ahorro del cliente (sistcod 5), cada uno
+  // cliente y un crédito 25035 en la que recibe (compra del banco = SELL del cliente:
+  // débito en dólares, crédito en pesos; venta del banco = BUY: al revés), en las Cajas de Ahorro del cliente (sistcod 5), cada uno
   // por el importe de la orden en su moneda. La orden se busca por comprobante y, si no
   // está, por ticket.
   const extras = movsExtra.map((m) => {
@@ -368,7 +369,7 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
         const b = { ...base, movcod: x.movcod, cuenta: x.cuecod, moneda: x.moneda, importe: x.importe, usuario: x.usuario };
         if (x.moneda !== pata.moneda) {
           diferencias++;
-          exc(TIPOS.EXTRA_MONEDA, { ...b, detalle: `La orden es de ${r.side === 'BUY' ? 'compra' : 'venta'} de USD: el ${pata.cod} va en ${pata.moneda === 'USD' ? 'dólares' : 'pesos'} y IBS lo tiene en ${x.moneda === 'USD' ? 'dólares' : 'pesos'} (${dinero(x.moneda, x.importe)}).` });
+          exc(TIPOS.EXTRA_MONEDA, { ...b, detalle: `En ${def.titulo} el ${pata.cod} va en ${pata.moneda === 'USD' ? 'dólares' : 'pesos'} y IBS lo tiene en ${x.moneda === 'USD' ? 'dólares' : 'pesos'} (${dinero(x.moneda, x.importe)}).` });
         } else if (x.importe !== esperado(pata.moneda)) {
           diferencias++;
           exc(TIPOS.EXTRA_IMPORTE, { ...b, detalle: `${pata.cod} por ${dinero(x.moneda, x.importe)} y la orden es de ${dinero(pata.moneda, esperado(pata.moneda))}.` });
@@ -390,7 +391,7 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
     const x0 = lista[0];
     const base = { comprobante: x0.comprobante, lado: x0.lado, titular: r.nombre || '', cuit: r.cuit, cuenta: x0.cuecod, moneda: x0.moneda, fecha: x0.fechaFiltro, importe: x0.importe, usuario: x0.usuario, estadoBs: r.status };
     if (r.status !== 'COMPLETED') exc(r.status === 'FAILED' ? TIPOS.FAILED_CON_MOV : TIPOS.REVISION_CON_MOV, { ...base, detalle: `BankService la tiene ${r.status} e IBS tiene ${desc(lista)}.` });
-    else exc(TIPOS.EXTRA_DOBLE, { ...base, detalle: `La orden ya tiene sus movimientos de ${r.side === 'BUY' ? 'compra' : 'venta'} (25001-25012) y además IBS tiene ${desc(lista)}.` });
+    else exc(TIPOS.EXTRA_DOBLE, { ...base, detalle: `La orden ya tiene sus movimientos 25001-25012 y además IBS tiene ${desc(lista)}.` });
     for (const x of lista) x.clase = 'diferencia';
   }
   for (const [comprobante, lista] of extrasSinOrden) {
