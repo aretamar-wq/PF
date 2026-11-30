@@ -132,12 +132,15 @@
     const lista = (datos.extras || []).filter((x) => x.lado === def.lado && ok(x.fechaFiltro || x.fecha));
     const sinOp = new Set();
     let porTicket = 0;
+    // Por movimiento y moneda solo los que cruzan por comprobante (o ticket) con una orden
+    // de esta sección; los demás van en "sin operación" y en "Otros 25034/25035 a revisar".
     for (const x of lista) {
+      if (!x.conOperacion) sinOp.add(x.comprobante);
+      if (!x.enSeccion) continue;
       const k = `${x.movcod}|${x.moneda}`;
       if (!por[k]) por[k] = vacio();
       por[k].n++;
       por[k].importe += x.importe;
-      if (!x.conOperacion) sinOp.add(x.comprobante);
     }
     const bs = { completadas: 0, ars: 0, usd: 0, ok: 0, diferencias: 0, pendientes: 0, sinRegistro: 0, porContabilizar: 0 };
     // Lo que BankService espera de cada movimiento (débito en monedaDebito, crédito en monedaCredito).
@@ -170,10 +173,9 @@
     const otras = excepciones.filter((e) => OTRAS.includes(e.tipo)).length;
     const ibsDe = (cod, mon) => por[`${cod}|${mon}`] || vacio();
     // Color de un movimiento (25034 o 25035 en la moneda de la sección), comprobante por
-    // comprobante: rojo si alguna orden tiene esa pata faltante o con diferencia, o si hay
-    // un movimiento de ese código que no cruza bien con su orden (sin operación, de otra
-    // orden, en otra moneda...); amarillo si lo que falta está en pendientes o por
-    // contabilizar; verde si todo cruza y además coinciden cantidad e importe.
+    // comprobante: rojo si alguna orden de la sección tiene esa pata faltante o con
+    // diferencia; amarillo si lo que falta está en pendientes o por contabilizar; verde si
+    // todo cruza y además coinciden cantidad e importe.
     const estadoPata = {};
     for (const cod of [mx.debito.cod, mx.credito.cod]) {
       const e = { ok: 0, err: 0, warn: 0 };
@@ -183,13 +185,12 @@
         else if (st === 'pendiente' || st === 'porContabilizar') e.warn++;
         else e.err++;
       }
-      e.movsMal = lista.filter((x) => x.movcod === cod && x.clase !== 'ok').length;
       estadoPata[cod] = e;
     }
     const colorMov = (cod, mon) => {
       const v = ibsDe(cod, mon);
       const e = estadoPata[cod];
-      if (e.err || e.movsMal) return 'err';
+      if (e.err) return 'err';
       if (e.warn) return 'warn';
       return v.n === esperado[cod].n && v.importe === esperado[cod].importe ? 'ok' : 'err';
     };
