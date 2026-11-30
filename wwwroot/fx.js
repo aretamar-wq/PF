@@ -24,7 +24,7 @@
     return d.toISOString().slice(0, 10);
   };
   const esc = (v) => escapeHtml(v == null ? '' : String(v));
-  const NOMBRE_LADO = { BUY: 'Compra de USD', SELL: 'Venta de USD', EXTRA_COMPRA: 'Compra (25034/25035)', EXTRA_VENTA: 'Venta (25034/25035)' };
+  const NOMBRE_LADO = { BUY: 'Venta de USD', SELL: 'Compra de USD', EXTRA_COMPRA: 'Compra (25034/25035)', EXTRA_VENTA: 'Venta (25034/25035)' };
 
   const tile = (titulo, valor, detalle, clase, tooltip) =>
     `<div class="tcc-tile ${clase || ''}"${tooltip ? ` title="${esc(tooltip)}"` : ''}><div class="t">${esc(titulo)}</div><div class="v">${valor}</div>${detalle ? `<div class="d">${detalle}</div>` : ''}</div>`;
@@ -321,7 +321,7 @@
       $('fxGraficoImporte').innerHTML = '';
     } else {
       grafico($('fxGrafico'), diasGrafico, SERIES_ORDENES, (v) => fmtNum(v), 'Órdenes por fecha');
-      grafico($('fxGraficoImporte'), diasGrafico.map((d) => ({ ...d, compraUsd: (d.lados.BUY || {}).importeUsd || 0, ventaUsd: (d.lados.SELL || {}).importeUsd || 0 })), SERIES_IMPORTE, (v) => fmtNum(Math.round(v / 100)), 'Importe operado por fecha en USD');
+      grafico($('fxGraficoImporte'), diasGrafico.map((d) => ({ ...d, compraUsd: (d.lados.SELL || {}).importeUsd || 0, ventaUsd: (d.lados.BUY || {}).importeUsd || 0 })), SERIES_IMPORTE, (v) => fmtNum(Math.round(v / 100)), 'Importe operado por fecha en USD');
     }
   }
 
@@ -353,7 +353,7 @@
     const acum = { ARS: 0, USD: 0 };
     const tot = filas.reduce((t, f) => ({ BUY: t.BUY + f.BUY, SELL: t.SELL + f.SELL, sinOrden: t.sinOrden + f.sinOrden }), { BUY: 0, SELL: 0, sinOrden: 0 });
     $('fxSaldo').innerHTML = `<p class="tcc-suave">Débitos pendientes de IBS al ${esc(dmy(d.generado))} ${esc(String(d.generado).slice(11, 16))}, por fecha de la orden en BankService.</p>` +
-      `<table><thead><tr><th>Fecha</th><th class="num">Compra de USD</th><th class="num">Venta de USD</th><th class="num">Pesos</th><th class="num">Acumulado en pesos</th><th class="num">USD</th><th class="num">Acumulado en USD</th><th class="num">Sin orden COMPLETED</th></tr></thead><tbody>` +
+      `<table><thead><tr><th>Fecha</th><th class="num">Venta de USD</th><th class="num">Compra de USD</th><th class="num">Pesos</th><th class="num">Acumulado en pesos</th><th class="num">USD</th><th class="num">Acumulado en USD</th><th class="num">Sin orden COMPLETED</th></tr></thead><tbody>` +
       filas.map((f) => {
         acum.ARS += f.ARS;
         acum.USD += f.USD;

@@ -206,7 +206,9 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
 
   const r = conciliar({ movimientos: mov.movimientos, pendientes: pend.pendientes, ordenes, config });
   await completarCuentas(querySybase, r.excepciones, avisos);
-  return { rango: { desde, hasta }, generado: ahora, lados: config.lados, extrasDef: config.extras, movsExtraDef: config.movsExtra, ultimaCarga: await ultimaCarga(rootDir), avisos, ...r };
+  // En pantalla y en el PDF primero la compra del banco (SELL del cliente) y después la venta.
+  const ordenBanco = (lista) => [...lista].sort((a, b) => (a.side || a.lado) === 'SELL' ? -1 : (b.side || b.lado) === 'SELL' ? 1 : 0);
+  return { rango: { desde, hasta }, generado: ahora, lados: ordenBanco(config.lados), extrasDef: ordenBanco(config.extras), movsExtraDef: config.movsExtra, ultimaCarga: await ultimaCarga(rootDir), avisos, ...r };
 }
 
 // Historia: un registro por día y lado (lo último conciliado), con su sección 25034/25035.
