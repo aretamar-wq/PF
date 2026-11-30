@@ -10,19 +10,19 @@
 // Los débitos al cliente que no se pueden hacer quedan en débitos pendientes.
 module.exports = {
   movimientos: ['25001', '25002', '25003', '25004', '25005', '25006', '25007', '25008', '25009', '25010', '25011', '25012', '25034', '25035'],
-  // Débitos (25034) y créditos (25035) de operaciones de FX, en pesos o en dólares. Se
-  // cruzan con la orden de BankService por comprobante (receiptNumber) y, si no está,
-  // por el número de ticket (ticketNumber). Van en su propia sección, aparte de la
-  // compra y la venta.
-  extras: {
-    lado: 'EXTRA',
-    clave: 'extras',
-    titulo: 'IBS - FX Débitos y créditos (25034 - 25035)',
-    movs: [
-      { cod: '25034', tipo: 'debito', nombre: 'Débito' },
-      { cod: '25035', tipo: 'credito', nombre: 'Crédito' },
-    ],
-  },
+  // Débitos (25034) y créditos (25035) de operaciones de FX (cambio de moneda). Cada
+  // orden COMPLETED se busca primero en sus movimientos de compra (25001-25006) o venta
+  // (25007-25012); si no tiene ninguno, se concilia acá, según su side: un débito
+  // 25034 y un crédito 25035 en las Cajas de Ahorro del cliente, el débito en la
+  // moneda que entrega (compra: pesos; venta: dólares) y el crédito en la que recibe,
+  // cada uno por el importe de la orden. La orden se busca por comprobante
+  // (receiptNumber) y, si no está, por el número de ticket (ticketNumber).
+  extras: [
+    { lado: 'EXTRA_BUY', side: 'BUY', clave: 'compraExtra', titulo: 'IBS - FX Compra (25034 - 25035)', monedaDebito: 'ARS', monedaCredito: 'USD' },
+    { lado: 'EXTRA_SELL', side: 'SELL', clave: 'ventaExtra', titulo: 'IBS - FX Venta (25034 - 25035)', monedaDebito: 'USD', monedaCredito: 'ARS' },
+  ],
+  movsExtra: { debito: { cod: '25034', nombre: 'Débito' }, credito: { cod: '25035', nombre: 'Crédito' } },
+
   lados: [
     {
       lado: 'BUY',

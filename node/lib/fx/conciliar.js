@@ -25,13 +25,14 @@ const TIPOS = {
   EXTRA_SIN_OPERACION: 'Débito/crédito 25034/25035 sin operación en BankService',
   EXTRA_FALTA: 'Falta el débito 25034 o el crédito 25035',
   EXTRA_IMPORTE: 'Importe de 25034/25035 distinto a la orden',
-  EXTRA_MONEDA: '25034 y 25035 en la misma moneda',
+  EXTRA_MONEDA: 'Moneda de 25034/25035 distinta a la orden',
   EXTRA_DUPLICADO: 'Más de un 25034 o 25035',
   EXTRA_CUENTA: '25034/25035 fuera de la Caja de Ahorro',
+  EXTRA_DOBLE: 'Orden con movimientos de compra/venta y 25034/25035',
   MANUAL: 'Movimiento manual',
 };
 // Rojas (diferencias) y amarillas (pendientes / a revisar); el resto es informativo.
-const ROJAS = [TIPOS.EXTRA_SIN_OPERACION, TIPOS.EXTRA_FALTA, TIPOS.EXTRA_IMPORTE, TIPOS.EXTRA_MONEDA, TIPOS.EXTRA_DUPLICADO, TIPOS.EXTRA_CUENTA, TIPOS.FALTAN, TIPOS.DUPLICADO, TIPOS.IMPORTE, TIPOS.CUENTA, TIPOS.SIN_REGISTRO, TIPOS.OTRO_LADO, TIPOS.FAILED_CON_MOV, TIPOS.REVISION_CON_MOV, TIPOS.SIN_OPERACION, TIPOS.PEND_SIN_OPERACION];
+const ROJAS = [TIPOS.EXTRA_SIN_OPERACION, TIPOS.EXTRA_FALTA, TIPOS.EXTRA_IMPORTE, TIPOS.EXTRA_MONEDA, TIPOS.EXTRA_DUPLICADO, TIPOS.EXTRA_CUENTA, TIPOS.EXTRA_DOBLE, TIPOS.FALTAN, TIPOS.DUPLICADO, TIPOS.IMPORTE, TIPOS.CUENTA, TIPOS.SIN_REGISTRO, TIPOS.OTRO_LADO, TIPOS.FAILED_CON_MOV, TIPOS.REVISION_CON_MOV, TIPOS.SIN_OPERACION, TIPOS.PEND_SIN_OPERACION];
 const AMARILLAS = [TIPOS.PENDIENTE, TIPOS.PENDIENTE_CON_SALDO, TIPOS.PENDIENTE_SIN_SALDO, TIPOS.POR_CONTABILIZAR, TIPOS.REVISION];
 
 const pesos = (c) => (c / 100).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -39,9 +40,12 @@ const dinero = (moneda, c) => `${moneda === 'USD' ? 'US$' : '$'} ${pesos(c)}`;
 const dmy = (iso) => String(iso || '').slice(0, 10).split('-').reverse().join('/');
 
 function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
-  // Los 25034/25035 (config.extras) se concilian aparte (ver más abajo).
-  const extrasDef = config.extras || { movs: [] };
-  const codExtra = new Map(extrasDef.movs.map((m) => [m.cod, m]));
+  // Los 25034/25035 (config.movsExtra) se concilian aparte, por side (config.extras):
+  // las órdenes COMPLETED sin ningún movimiento de compra/venta (25001-25012) ni débito
+  // pendiente de esos movimientos se buscan en los 25034/25035 (ver más abajo).
+  const mx = config.movsExtra || null;
+  const codExtra = new Set(mx ? [mx.debito.cod, mx.credito.cod] : []);
+  const extraDeSide = new Map((config.extras || []).map((e) => [e.side, e]));
   const movimientos = todosMovs.filter((m) => !codExtra.has(m.movcod));
   const movsExtra = todosMovs.filter((m) => codExtra.has(m.movcod));
   const proceso = new Set((config.usuariosProceso || []).map(String));
@@ -157,6 +161,12 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
       }
       return r;
     }
+    // COMPLETED sin ningún movimiento de compra/venta ni pendiente: se concilia con los
+    // 25034/25035 de su side (más abajo).
+    if (mx && extraDeSide.has(o.side) && propios.length === 0 && !pends.some((p) => defMov.has(p.movcod))) {
+      r.clase = 'extra';
+      return r;
+    }
     // COMPLETED: los 6 movimientos de su lado, por los importes de la orden.
     const esperado = (mon) => (mon === 'USD' ? o.usd : o.ars);
     const otros = propios.filter((m) => m.lado !== o.side);
@@ -250,33 +260,40 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
       exc(TIPOS.MANUAL, { comprobante, lado: m0.lado, cuit: o ? o.cuit : '', cuenta: manuales[0].cuecod, moneda: manuales[0].monedaEsperada, fecha: m0.fechaFiltro, importe: manuales[0].importe, usuario: manuales[0].usuario, estadoBs: o ? o.status : '', detalle: `${manuales.length} movimiento(s) cargado(s) por el usuario ${manuales[0].usuario} (no es de proceso): ${manuales.map((m) => m.movcod).join(', ')}. Informativo.` });
     }
   }
+  // Sección 25034/25035 de un movimiento: la del side de su orden o, sin orden, la que
+  // indica la moneda (compra: débito en pesos / crédito en dólares; venta: al revés).
+  const ladoExtraDe = (o, movcod, moneda) => {
+    if (o && extraDeSide.has(o.side)) return extraDeSide.get(o.side).lado;
+    const compra = (movcod === (mx || {}).debito.cod) === (moneda === 'ARS');
+    return (extraDeSide.get(compra ? 'BUY' : 'SELL') || {}).lado || '';
+  };
   // Débitos pendientes sin orden COMPLETED.
   const pendientesOut = pendientes.map((p) => {
     const esExtra = codExtra.has(p.movcod);
     const o = esExtra ? ordenDeExtra(p.comprobante).o : ops.get(p.comprobante);
     const ok = !!(o && o.status === 'COMPLETED');
-    const ladoP = esExtra ? extrasDef.lado : (ladoDeMov.get(p.movcod) || {}).lado || '';
+    const ladoP = esExtra ? ladoExtraDe(o, p.movcod, monedaDe(p.moncod)) : (ladoDeMov.get(p.movcod) || {}).lado || '';
     if (!ok) {
-      exc(TIPOS.PEND_SIN_OPERACION, { comprobante: p.comprobante, lado: ladoP, cuit: o ? o.cuit : '', cuenta: p.cuecod, moneda: (defMov.get(p.movcod) || {}).moneda || '', fecha: o ? o.fecha : p.fechaOrigen, importe: p.importe, estadoBs: o ? o.status : '', detalle: `Débito pendiente ${p.movcod} del ${dmy(p.fechaOrigen) || 'sin fecha'} (${p.motivo || 'sin motivo'}) sin orden COMPLETED en BankService FX${o ? ` (está ${o.status})` : ''}.` });
+      exc(TIPOS.PEND_SIN_OPERACION, { comprobante: p.comprobante, lado: ladoP, cuit: o ? o.cuit : '', cuenta: p.cuecod, moneda: esExtra ? monedaDe(p.moncod) : (defMov.get(p.movcod) || {}).moneda || '', fecha: o ? o.fecha : p.fechaOrigen, importe: p.importe, estadoBs: o ? o.status : '', detalle: `Débito pendiente ${p.movcod} del ${dmy(p.fechaOrigen) || 'sin fecha'} (${p.motivo || 'sin motivo'}) sin orden COMPLETED en BankService FX${o ? ` (está ${o.status})` : ''}.` });
     }
     return { ...p, fecha: ok ? o.fecha : p.fechaOrigen, lado: ladoP, conOperacion: ok };
   });
 
-  // 25034 / 25035: operación de cambio de moneda. Por cada operación, un débito 25034 en
-  // una moneda y un crédito 25035 en la otra, con el mismo comprobante, los dos en las
-  // Cajas de Ahorro del cliente (sistcod 5); cada uno por el importe de la orden en su
-  // moneda (pesos / USD de BankService). La orden se busca por comprobante y, si no está,
-  // por ticket; sin orden es diferencia.
-  const [defDeb, defCre] = [extrasDef.movs.find((m) => m.tipo === 'debito'), extrasDef.movs.find((m) => m.tipo === 'credito')];
+  // 25034 / 25035: cambio de moneda. Por cada orden COMPLETED asignada a esta sección
+  // (sin movimientos de compra/venta), un débito 25034 en la moneda que entrega el
+  // cliente y un crédito 25035 en la que recibe (compra: débito en pesos, crédito en
+  // dólares; venta: al revés), en las Cajas de Ahorro del cliente (sistcod 5), cada uno
+  // por el importe de la orden en su moneda. La orden se busca por comprobante y, si no
+  // está, por ticket.
   const extras = movsExtra.map((m) => {
-    const def = codExtra.get(m.movcod);
     const { o, por } = ordenDeExtra(m.comprobante);
+    const moneda = monedaDe(m.moncod);
     return {
       ...m,
-      lado: extrasDef.lado,
-      tipoMov: def.tipo,
-      moneda: monedaDe(m.moncod),
-      fechaFiltro: m.fecha,
+      lado: ladoExtraDe(o, m.movcod, moneda),
+      tipoMov: m.movcod === mx.debito.cod ? 'debito' : 'credito',
+      moneda,
+      fechaFiltro: o && o.fecha ? o.fecha : m.fecha,
       conOperacion: !!o,
       encontradoPor: por,
       ordenId: o ? o.id : '',
@@ -284,42 +301,102 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
       clase: '',
     };
   });
-  const extrasPorComp = new Map();
+  const extrasPorOrden = new Map();
+  const extrasSinOrden = new Map();
   for (const x of extras) {
-    if (!extrasPorComp.has(x.comprobante)) extrasPorComp.set(x.comprobante, []);
-    extrasPorComp.get(x.comprobante).push(x);
+    const mapa = x.ordenId ? extrasPorOrden : extrasSinOrden;
+    const k = x.ordenId || x.comprobante;
+    if (!mapa.has(k)) mapa.set(k, []);
+    mapa.get(k).push(x);
   }
-  for (const [comprobante, lista] of extrasPorComp) {
-    const { o } = ordenDeExtra(comprobante);
-    const x0 = lista[0];
-    const base = { comprobante, lado: extrasDef.lado, titular: o ? o.nombre || '' : '', cuit: o ? o.cuit : '', cuenta: x0.cuecod, moneda: x0.moneda, fecha: x0.fecha, importe: x0.importe, usuario: x0.usuario, estadoBs: o ? o.status : '' };
-    const debitos = lista.filter((x) => x.movcod === defDeb.cod);
-    const creditos = lista.filter((x) => x.movcod === defCre.cod);
-    const problemas = [];
-    const desc = (xs) => xs.map((x) => `${x.movcod} ${dinero(x.moneda, x.importe)} (cuenta ${x.cuecod})`).join(', ');
-    if (!o) {
-      problemas.push([TIPOS.EXTRA_SIN_OPERACION, `El comprobante no figura en BankService FX ni como receiptNumber ni como ticketNumber. IBS tiene ${desc(lista)}.`]);
+  const pendExtraPorOrden = new Map();
+  for (const p of pendientes) {
+    if (!codExtra.has(p.movcod)) continue;
+    const { o } = ordenDeExtra(p.comprobante);
+    if (!o) continue;
+    if (!pendExtraPorOrden.has(o.id)) pendExtraPorOrden.set(o.id, []);
+    pendExtraPorOrden.get(o.id).push(p);
+  }
+  const desc = (xs) => xs.map((x) => `${x.movcod} ${dinero(x.moneda, x.importe)} (cuenta ${x.cuecod})`).join(', ');
+  const porId = new Map(clasificadas.map((r) => [r.id, r]));
+  for (const r of clasificadas) {
+    if (r.clase !== 'extra') continue;
+    const def = extraDeSide.get(r.side);
+    const lista = extrasPorOrden.get(r.id) || [];
+    const pends = pendExtraPorOrden.get(r.id) || [];
+    const esperado = (mon) => (mon === 'USD' ? r.usd : r.ars);
+    const base = { comprobante: r.comprobante || r.id, lado: def.lado, titular: r.nombre || '', cuit: r.cuit, fecha: r.fecha, estadoBs: r.status };
+    const patas = [
+      { cod: mx.debito.cod, nombre: mx.debito.nombre, moneda: def.monedaDebito },
+      { cod: mx.credito.cod, nombre: mx.credito.nombre, moneda: def.monedaCredito },
+    ];
+    const nombrePata = (pata) => `${pata.nombre} ${pata.moneda === 'USD' ? 'USD' : 'pesos'}`;
+    if (lista.length === 0 && pends.length === 0) {
+      if ((Number(r.comprobante) || 0) < mayorComprobante || (ultimoDiaIbs && r.fecha < ultimoDiaIbs)) {
+        r.extraEstado = 'sinRegistro';
+        for (const pata of patas) {
+          exc(TIPOS.SIN_REGISTRO, { ...base, movcod: pata.cod, moneda: pata.moneda, importe: esperado(pata.moneda), detalle: `Falta el ${pata.cod} (${nombrePata(pata)}) por ${dinero(pata.moneda, esperado(pata.moneda))}. IBS no tiene ningún movimiento de la orden (ni 25001-25012 ni 25034/25035) ni débitos pendientes.` });
+        }
+      } else {
+        r.extraEstado = 'porContabilizar';
+        exc(TIPOS.POR_CONTABILIZAR, { ...base, detalle: `Faltan sus movimientos 25034/25035 en IBS: el comprobante es posterior al mayor de IBS (${mayorComprobante}), todavía puede contabilizarse.` });
+      }
+      continue;
     }
-    if (debitos.length === 0 || creditos.length === 0) {
-      const falta = debitos.length === 0 ? `el débito ${defDeb.cod}` : `el crédito ${defCre.cod}`;
-      problemas.push([TIPOS.EXTRA_FALTA, `Falta ${falta}: IBS tiene ${desc(lista)}.`]);
-    } else if (debitos.length > 1 || creditos.length > 1) {
-      problemas.push([TIPOS.EXTRA_DUPLICADO, `IBS tiene ${debitos.length} débito(s) ${defDeb.cod} y ${creditos.length} crédito(s) ${defCre.cod}: ${desc(lista)}.`]);
-    } else if (debitos[0].moneda === creditos[0].moneda) {
-      problemas.push([TIPOS.EXTRA_MONEDA, `Es un cambio de moneda y el débito ${defDeb.cod} (${dinero(debitos[0].moneda, debitos[0].importe)}) y el crédito ${defCre.cod} (${dinero(creditos[0].moneda, creditos[0].importe)}) están en la misma moneda.`]);
-    } else if (o) {
-      const esperado = (mon) => (mon === 'USD' ? o.usd : o.ars);
-      const mal = [debitos[0], creditos[0]].filter((x) => x.importe !== esperado(x.moneda));
-      if (mal.length) {
-        problemas.push([TIPOS.EXTRA_IMPORTE, mal.map((x) => `${x.movcod} por ${dinero(x.moneda, x.importe)} y la orden es de ${dinero(x.moneda, esperado(x.moneda))}`).join('; ') + '.']);
+    let diferencias = 0;
+    let pendiente = false;
+    const cuentaDe = (pata) => (lista.find((x) => x.moneda === pata.moneda) || pends.find((p) => monedaDe(p.moncod) === pata.moneda) || {}).cuecod || '';
+    for (const pata of patas) {
+      const mvs = lista.filter((x) => x.movcod === pata.cod);
+      if (mvs.length === 0) {
+        const pend = pends.find((p) => p.movcod === pata.cod);
+        if (pend) {
+          pendiente = true;
+          const tipoPend = pend.saldo ? (pend.saldo.conSaldo ? TIPOS.PENDIENTE_CON_SALDO : TIPOS.PENDIENTE_SIN_SALDO) : TIPOS.PENDIENTE;
+          exc(tipoPend, { ...base, movcod: pata.cod, cuenta: pend.cuecod, moneda: pata.moneda, importe: pend.importe, detalle: `Falta el ${pata.cod} (${nombrePata(pata)}) en IBS: está en débitos pendientes desde el ${dmy(pend.fechaOrigen) || 'sin fecha'} por ${dinero(pata.moneda, pend.importe)} (${pend.motivo || 'sin motivo'}).${pend.saldo ? ` ${pend.saldo.texto}` : ''}` });
+        } else {
+          diferencias++;
+          exc(TIPOS.EXTRA_FALTA, { ...base, movcod: pata.cod, cuenta: cuentaDe(pata), moneda: pata.moneda, importe: esperado(pata.moneda), detalle: `Falta el ${pata.cod} (${nombrePata(pata)}) por ${dinero(pata.moneda, esperado(pata.moneda))}. IBS tiene ${desc(lista) || 'ninguno'}.` });
+        }
+        continue;
+      }
+      if (mvs.length > 1) {
+        diferencias++;
+        exc(TIPOS.EXTRA_DUPLICADO, { ...base, movcod: pata.cod, cuenta: mvs[0].cuecod, moneda: mvs[0].moneda, importe: mvs.reduce((t, x) => t + x.importe, 0), usuario: mvs[0].usuario, detalle: `${mvs.length} movimientos ${pata.cod}: ${desc(mvs)}.` });
+      }
+      for (const x of mvs) {
+        const b = { ...base, movcod: x.movcod, cuenta: x.cuecod, moneda: x.moneda, importe: x.importe, usuario: x.usuario };
+        if (x.moneda !== pata.moneda) {
+          diferencias++;
+          exc(TIPOS.EXTRA_MONEDA, { ...b, detalle: `La orden es de ${r.side === 'BUY' ? 'compra' : 'venta'} de USD: el ${pata.cod} va en ${pata.moneda === 'USD' ? 'dólares' : 'pesos'} y IBS lo tiene en ${x.moneda === 'USD' ? 'dólares' : 'pesos'} (${dinero(x.moneda, x.importe)}).` });
+        } else if (x.importe !== esperado(pata.moneda)) {
+          diferencias++;
+          exc(TIPOS.EXTRA_IMPORTE, { ...b, detalle: `${pata.cod} por ${dinero(x.moneda, x.importe)} y la orden es de ${dinero(pata.moneda, esperado(pata.moneda))}.` });
+        }
+        if (String(x.sistcod) !== '5') {
+          diferencias++;
+          exc(TIPOS.EXTRA_CUENTA, { ...b, detalle: `El ${pata.cod} tiene que ir en la Caja de Ahorro del cliente (sistcod 5) y está en la cuenta ${x.cuecod} (sistcod ${x.sistcod || '?'}).` });
+        }
       }
     }
-    const fuera = lista.filter((x) => String(x.sistcod) !== '5');
-    if (fuera.length > 0) {
-      problemas.push([TIPOS.EXTRA_CUENTA, `Tienen que ir en la Caja de Ahorro del cliente (sistcod 5) y IBS tiene ${fuera.map((x) => `${x.movcod} en la cuenta ${x.cuecod} (sistcod ${x.sistcod || '?'})`).join(', ')}.`]);
-    }
-    for (const [tipo, detalle] of problemas) exc(tipo, { ...base, detalle });
-    for (const x of lista) x.clase = problemas.length ? 'diferencia' : 'ok';
+    r.extraEstado = diferencias ? 'diferencia' : pendiente ? 'pendiente' : 'ok';
+    for (const x of lista) x.clase = diferencias ? 'diferencia' : 'ok';
+  }
+  // 25034/25035 de órdenes que no se concilian acá (con movimientos de compra/venta o
+  // no COMPLETED) y sin orden en BankService.
+  for (const [id, lista] of extrasPorOrden) {
+    const r = porId.get(id);
+    if (!r || r.clase === 'extra') continue;
+    const x0 = lista[0];
+    const base = { comprobante: x0.comprobante, lado: x0.lado, titular: r.nombre || '', cuit: r.cuit, cuenta: x0.cuecod, moneda: x0.moneda, fecha: x0.fechaFiltro, importe: x0.importe, usuario: x0.usuario, estadoBs: r.status };
+    if (r.status !== 'COMPLETED') exc(r.status === 'FAILED' ? TIPOS.FAILED_CON_MOV : TIPOS.REVISION_CON_MOV, { ...base, detalle: `BankService la tiene ${r.status} e IBS tiene ${desc(lista)}.` });
+    else exc(TIPOS.EXTRA_DOBLE, { ...base, detalle: `La orden ya tiene sus movimientos de ${r.side === 'BUY' ? 'compra' : 'venta'} (25001-25012) y además IBS tiene ${desc(lista)}.` });
+    for (const x of lista) x.clase = 'diferencia';
+  }
+  for (const [comprobante, lista] of extrasSinOrden) {
+    const x0 = lista[0];
+    exc(TIPOS.EXTRA_SIN_OPERACION, { comprobante, lado: x0.lado, cuenta: x0.cuecod, moneda: x0.moneda, fecha: x0.fecha, importe: x0.importe, usuario: x0.usuario, detalle: `El comprobante no figura en BankService FX ni como receiptNumber ni como ticketNumber. IBS tiene ${desc(lista)}.` });
+    for (const x of lista) x.clase = 'diferencia';
   }
 
   return { corte: { ultimoDiaIbs, mayorComprobante }, movimientos: movs, extras, pendientes: pendientesOut, ordenes: clasificadas, excepciones };
