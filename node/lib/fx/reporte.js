@@ -180,7 +180,7 @@ function generarReporte({ datos, dia, usuario, ahora = new Date() }) {
       ['Órdenes con débito pendiente', fmtNum(bs.pendientes), '', colores.pendientes],
       ['Órdenes con diferencias', fmtNum(bs.diferencias + bs.sinRegistro), `${fmtNum(bs.sinRegistro)} sin registro${bs.porContabilizar ? ` · ${fmtNum(bs.porContabilizar)} por contabilizar` : ''}`, colores.diferencias],
       ['Sin operación en BankService', fmtNum(ie.sinOperacion), 'ni por comprobante ni por ticket', colores.sinOperacion],
-      ['Otros 25034/25035 a revisar', fmtNum(ie.otras), 'compra/venta, FAILED o revisión', colores.otras],
+      ['Otros 25034/25035 a revisar', fmtNum(ie.otras), 'órdenes con 25001-25012, FAILED o revisión', colores.otras],
     ], 5);
   }
 
