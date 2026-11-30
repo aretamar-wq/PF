@@ -12,7 +12,7 @@ const calculo = require('../../../wwwroot/fx-calculo');
 const M = 40;
 const COLORES = { verde: '#2e9d6b', amarillo: '#f0b429', rojo: '#d92d20' };
 const ETIQUETA = { verde: 'Verde: todo OK', amarillo: 'Amarillo: débitos pendientes o a revisar', rojo: 'Rojo: hay diferencias' };
-const NOMBRE_LADO = { BUY: 'Compra de USD', SELL: 'Venta de USD', EXTRA: '25034/25035' };
+const NOMBRE_LADO = { BUY: 'Compra de USD', SELL: 'Venta de USD', EXTRA_BUY: 'Compra (25034/25035)', EXTRA_SELL: 'Venta (25034/25035)' };
 
 const fmtNum = (v) => Number(v || 0).toLocaleString('es-AR');
 const fmtImp = (c) => (Number(c || 0) / 100).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -154,26 +154,35 @@ function generarReporte({ datos, dia, usuario, ahora = new Date() }) {
     ], 3);
   }
 
-  // 25034 / 25035 (cambio de moneda)
-  let excExtra = [];
-  if (datos.extrasDef) {
-    const def = datos.extrasDef;
-    const ie = calculo.indicadoresExtra(datos, dia, def);
-    excExtra = ie.excepciones;
+  // Secciones 25034 / 25035 (cambio de moneda), una por side: las órdenes COMPLETED sin
+  // movimientos de compra/venta (25001-25012).
+  const excExtra = [];
+  for (const def of Array.isArray(datos.extrasDef) ? datos.extrasDef : []) {
+    const ie = calculo.indicadoresExtra(datos, dia, def, datos.movsExtraDef);
+    excExtra.push(...ie.excepciones);
     titulo(def.titulo, calculo.semaforoExtra(ie));
-    const fila = (m, mon) => {
-      const x = ie.por[`${m.cod}|${mon}`] || { n: 0, importe: 0 };
-      return [`${m.cod} ${m.nombre} · ${mon === 'USD' ? 'USD' : 'pesos'}`, fmtNum(x.n), dinero(mon, x.importe)];
+    const { bs, colores } = ie;
+    const otraMon = (mon) => (mon === 'USD' ? 'ARS' : 'USD');
+    const fila = (cod, nombre, mon, color) => {
+      const x = ie.por[`${cod}|${mon}`] || { n: 0, importe: 0 };
+      return [`${cod} ${nombre} · ${mon === 'USD' ? 'USD' : 'pesos'}`, fmtNum(x.n), dinero(mon, x.importe), color || ''];
     };
-    const deb = def.movs.find((m) => m.tipo === 'debito');
-    const cre = def.movs.find((m) => m.tipo === 'credito');
-    grilla([fila(deb, 'ARS'), fila(deb, 'USD'), fila(cre, 'ARS'), fila(cre, 'USD')]);
     grilla([
-      ['Órdenes COMPLETED en BankService', fmtNum(ie.bs.completadas), `${dinero('ARS', ie.bs.ars)} · ${dinero('USD', ie.bs.usd)}${ie.bs.noCompletadas ? ` · ${fmtNum(ie.bs.noCompletadas)} no COMPLETED` : ''}`, ie.bs.noCompletadas ? 'err' : ''],
-      ['Operaciones (comprobantes)', fmtNum(ie.ops.total), ie.ops.porTicket ? `${fmtNum(ie.ops.porTicket)} por ticket` : ''],
-      ['Operaciones OK', fmtNum(ie.ops.ok), '', ie.ops.total ? 'ok' : ''],
-      ['Operaciones con diferencias', fmtNum(ie.ops.diferencias), '', ie.ops.diferencias ? 'err' : 'ok'],
-      ['Sin operación en BankService', fmtNum(ie.ops.sinOperacion), '', ie.ops.sinOperacion ? 'err' : 'ok'],
+      ['Órdenes COMPLETED en BankService', fmtNum(bs.completadas), 'sin movimientos 25001-25012'],
+      ['Importe en pesos', dinero('ARS', bs.ars), ''],
+      ['Importe en USD', dinero('USD', bs.usd), ''],
+      ['Tipo de cambio promedio', bs.usd ? dinero('ARS', Math.round((bs.ars / bs.usd) * 100)) : '—', 'pesos / USD'],
+    ]);
+    grilla([
+      fila(ie.deb, 'Débito', def.monedaDebito, colores.deb), fila(ie.cre, 'Crédito', def.monedaCredito, colores.cre),
+      fila(ie.deb, 'Débito', otraMon(def.monedaDebito)), fila(ie.cre, 'Crédito', otraMon(def.monedaCredito)),
+    ]);
+    grilla([
+      ['Órdenes OK en IBS', fmtNum(bs.ok), `de ${fmtNum(bs.completadas)} COMPLETED${ie.porTicket ? ` · ${fmtNum(ie.porTicket)} por ticket` : ''}`, colores.ok],
+      ['Órdenes con débito pendiente', fmtNum(bs.pendientes), '', colores.pendientes],
+      ['Órdenes con diferencias', fmtNum(bs.diferencias + bs.sinRegistro), `${fmtNum(bs.sinRegistro)} sin registro${bs.porContabilizar ? ` · ${fmtNum(bs.porContabilizar)} por contabilizar` : ''}`, colores.diferencias],
+      ['Sin operación en BankService', fmtNum(ie.sinOperacion), 'ni por comprobante ni por ticket', colores.sinOperacion],
+      ['Otros 25034/25035 a revisar', fmtNum(ie.otras), 'compra/venta, FAILED o revisión', colores.otras],
     ], 5);
   }
 

@@ -24,7 +24,7 @@
     return d.toISOString().slice(0, 10);
   };
   const esc = (v) => escapeHtml(v == null ? '' : String(v));
-  const NOMBRE_LADO = { BUY: 'Compra de USD', SELL: 'Venta de USD', EXTRA: 'Débito/crédito 25034/25035' };
+  const NOMBRE_LADO = { BUY: 'Compra de USD', SELL: 'Venta de USD', EXTRA_BUY: 'Compra (25034/25035)', EXTRA_SELL: 'Venta (25034/25035)' };
 
   const tile = (titulo, valor, detalle, clase, tooltip) =>
     `<div class="tcc-tile ${clase || ''}"${tooltip ? ` title="${esc(tooltip)}"` : ''}><div class="t">${esc(titulo)}</div><div class="v">${valor}</div>${detalle ? `<div class="d">${detalle}</div>` : ''}</div>`;
@@ -163,8 +163,9 @@
   }
 
   const indicadoresDe = () => estado.datos.lados.map((l) => ({ l, ind: C.indicadores(estado.datos, estado.dia, l) }));
-  const indicadoresExtra = () => (estado.datos.extrasDef ? C.indicadoresExtra(estado.datos, estado.dia, estado.datos.extrasDef) : null);
-  const excepcionesDelDia = () => [...indicadoresDe().flatMap(({ ind }) => ind.excepciones), ...((indicadoresExtra() || {}).excepciones || [])];
+  // Secciones 25034/25035 (una por side): las órdenes sin movimientos de compra/venta.
+  const indicadoresExtra = () => (Array.isArray(estado.datos.extrasDef) ? estado.datos.extrasDef : []).map((def) => ({ def, ind: C.indicadoresExtra(estado.datos, estado.dia, def, estado.datos.movsExtraDef) }));
+  const excepcionesDelDia = () => [...indicadoresDe().flatMap(({ ind }) => ind.excepciones), ...indicadoresExtra().flatMap(({ ind }) => ind.excepciones)];
 
   function prepararFiltros() {
     const sel = $('fxExcTipo');
@@ -206,28 +207,36 @@
       (ind.posteriores ? `<p class="tcc-suave">Incluye ${fmtNum(ind.posteriores)} movimiento(s) imputados en fechas posteriores, sumados en el día de su orden.</p>` : '');
   }
 
-  // 25034 (débito) / 25035 (crédito): cambio de moneda, débito en una moneda y crédito
-  // en la otra, en las Cajas de Ahorro del cliente.
-  function htmlExtra() {
-    const def = estado.datos.extrasDef;
-    const ind = indicadoresExtra();
-    if (!def || !ind) return '';
+  // Sección 25034 (débito) / 25035 (crédito) de un side: las órdenes COMPLETED que no
+  // figuran en IBS - FX Compra/Venta de USD (sin 25001-25012). Cambio de moneda: débito
+  // en una moneda y crédito en la otra, en las Cajas de Ahorro del cliente.
+  function htmlExtra(def, ind) {
     const s = C.semaforoExtra(ind);
     const tit = `${ETIQUETAS[s.color]}\n${s.motivos.join('\n')}`;
-    const t = (cod, nombre, mon) => {
+    const { bs, colores, esperado } = ind;
+    const nombreMon = (mon) => (mon === 'USD' ? 'USD' : 'pesos');
+    const t = (cod, nombre, mon, color) => {
       const x = ind.por[`${cod}|${mon}`] || { n: 0, importe: 0 };
-      return tile(`${cod} ${nombre} · ${mon === 'USD' ? 'USD' : 'pesos'}`, fmtNum(x.n), dinero(mon, x.importe));
+      const tip = color ? `BankService espera ${fmtNum(esperado[cod].n)} por ${dinero(mon, esperado[cod].importe)}` : '';
+      return tile(`${cod} ${nombre} · ${nombreMon(mon)}`, fmtNum(x.n), dinero(mon, x.importe), color || '', tip);
     };
-    const deb = def.movs.find((m) => m.tipo === 'debito');
-    const cre = def.movs.find((m) => m.tipo === 'credito');
+    const otraMon = (mon) => (mon === 'USD' ? 'ARS' : 'USD');
+    const tc = bs.usd ? Math.round((bs.ars / bs.usd) * 100) : 0;
     return `<h3><span class="tcc-semaforo ${s.color}" role="img" title="${esc(tit)}" aria-label="${esc(tit)}"></span>${esc(def.titulo)}</h3>` +
-      `<div class="tcc-grilla">` + t(deb.cod, deb.nombre, 'ARS') + t(deb.cod, deb.nombre, 'USD') + t(cre.cod, cre.nombre, 'ARS') + t(cre.cod, cre.nombre, 'USD') + `</div>` +
-      `<div class="tcc-grilla" style="margin-top: 10px;">` +
-      tile('Órdenes COMPLETED en BankService', fmtNum(ind.bs.completadas), `${dinero('ARS', ind.bs.ars)} · ${dinero('USD', ind.bs.usd)}${ind.bs.noCompletadas ? ` · ${fmtNum(ind.bs.noCompletadas)} no COMPLETED` : ''}`, ind.bs.noCompletadas ? 'err' : '') +
-      tile('Operaciones (comprobantes)', fmtNum(ind.ops.total), ind.ops.porTicket ? `${fmtNum(ind.ops.porTicket)} encontradas por ticket` : '') +
-      tile('Operaciones OK', fmtNum(ind.ops.ok), 'débito y crédito en monedas distintas, por el importe de la orden', ind.ops.total ? 'ok' : '') +
-      tile('Operaciones con diferencias', fmtNum(ind.ops.diferencias), 'ver Excepciones a revisar', ind.ops.diferencias ? 'err' : 'ok') +
-      tile('Sin operación en BankService', fmtNum(ind.ops.sinOperacion), 'ni por comprobante ni por ticket', ind.ops.sinOperacion ? 'err' : 'ok') +
+      `<div class="tcc-grilla">` +
+      tile('Órdenes COMPLETED en BankService', fmtNum(bs.completadas), 'sin movimientos en IBS - FX Compra/Venta de USD') +
+      tile('Importe en pesos', dinero('ARS', bs.ars), `${fmtNum(bs.completadas)} COMPLETED`) +
+      tile('Importe en USD', dinero('USD', bs.usd), `${fmtNum(bs.completadas)} COMPLETED`) +
+      tile('Tipo de cambio promedio', bs.usd ? dinero('ARS', tc) : '—', 'pesos / USD de las órdenes COMPLETED') +
+      `</div><div class="tcc-grilla" style="margin-top: 10px;">` +
+      t(ind.deb, 'Débito', def.monedaDebito, colores.deb) + t(ind.cre, 'Crédito', def.monedaCredito, colores.cre) +
+      t(ind.deb, 'Débito', otraMon(def.monedaDebito)) + t(ind.cre, 'Crédito', otraMon(def.monedaCredito)) +
+      `</div><div class="tcc-grilla" style="margin-top: 10px;">` +
+      tile('Órdenes OK en IBS', fmtNum(bs.ok), `de ${fmtNum(bs.completadas)} COMPLETED${ind.porTicket ? ` · ${fmtNum(ind.porTicket)} encontradas por ticket` : ''}`, colores.ok) +
+      tile('Órdenes con débito pendiente', fmtNum(bs.pendientes), '', colores.pendientes) +
+      tile('Órdenes con diferencias', fmtNum(bs.diferencias + bs.sinRegistro), `${fmtNum(bs.diferencias)} con diferencias · ${fmtNum(bs.sinRegistro)} sin registro en IBS${bs.porContabilizar ? ` · ${fmtNum(bs.porContabilizar)} por contabilizar` : ''}`, colores.diferencias) +
+      tile('25034/25035 sin operación en BankService', fmtNum(ind.sinOperacion), 'ni por comprobante ni por ticket', colores.sinOperacion) +
+      tile('Otros 25034/25035 a revisar', fmtNum(ind.otras), 'de órdenes con compra/venta, FAILED o en revisión', colores.otras) +
       `</div>`;
   }
 
@@ -237,13 +246,21 @@
     if (!d) return;
     const lados = indicadoresDe();
     $('fxDiaTexto').textContent = `Conciliación del ${dmy(estado.dia)}: BankService por fecha de liquidación de la orden (día hábil); IBS por comprobante (receiptNumber). Mayor comprobante de IBS: ${fmtNum(d.corte.mayorComprobante)}.`;
+    const extras = indicadoresExtra();
     const t = lados.reduce((a, { ind }) => ({ n: a.n + ind.bs.completadas, ars: a.ars + ind.bs.ars, usd: a.usd + ind.bs.usd, pend: a.pend + ind.bs.pendientes, dif: a.dif + ind.bs.incompletas + ind.bs.sinRegistro }), { n: 0, ars: 0, usd: 0, pend: 0, dif: 0 });
+    for (const { ind } of extras) {
+      t.n += ind.bs.completadas;
+      t.ars += ind.bs.ars;
+      t.usd += ind.bs.usd;
+      t.pend += ind.bs.pendientes;
+      t.dif += ind.bs.diferencias + ind.bs.sinRegistro;
+    }
     $('fxResumen').textContent = `${fmtNum(t.n)} órdenes COMPLETED (${dinero('ARS', t.ars)} · ${dinero('USD', t.usd)}): ${fmtNum(t.pend)} con débito pendiente y ${fmtNum(t.dif)} con movimientos faltantes en IBS.`;
     $('fxLados').innerHTML = lados.map(({ l, ind }) => {
       const s = C.semaforo(ind, l);
       const etiqueta = `${ETIQUETAS[s.color]}. ${s.motivos.join('. ')}`;
       return `<h3><span class="tcc-semaforo ${s.color}" role="img" title="${esc(`${ETIQUETAS[s.color]}\n${s.motivos.join('\n')}`)}" aria-label="${esc(etiqueta)}"></span>${esc(l.titulo)}</h3>` + htmlLado(l, ind);
-    }).join('') + htmlExtra();
+    }).join('') + extras.map(({ def, ind }) => htmlExtra(def, ind)).join('');
     pintarPeriodo();
     pintarExcepciones();
   }
@@ -550,7 +567,9 @@
   $('fxSoloProblemas').addEventListener('change', pintarPeriodo);
   $('fxGraficoLado').addEventListener('change', pintarPeriodo);
   $('fxExcTipo').addEventListener('change', pintarExcepciones);
-  if (!$('fxExcLado').querySelector('option[value="EXTRA"]')) $('fxExcLado').insertAdjacentHTML('beforeend', '<option value="EXTRA">Débito/crédito 25034/25035</option>');
+  for (const v of ['EXTRA_BUY', 'EXTRA_SELL']) {
+    if (!$('fxExcLado').querySelector(`option[value="${v}"]`)) $('fxExcLado').insertAdjacentHTML('beforeend', `<option value="${v}">${NOMBRE_LADO[v]}</option>`);
+  }
   $('fxExcLado').addEventListener('change', pintarExcepciones);
   $('fxExcBuscar').addEventListener('input', pintarExcepciones);
   $('fxExcCsvBtn').addEventListener('click', exportarExcepciones);

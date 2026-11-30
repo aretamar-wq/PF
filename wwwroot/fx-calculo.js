@@ -3,7 +3,7 @@
 // Cálculos de la "Conciliación FX" sobre los datos clasificados por el servidor
 // (node/lib/fx/conciliar.js). Corre en el navegador y en Node. Importes en centavos.
 (function (raiz) {
-  const ROJAS = ['Débito/crédito 25034/25035 sin operación en BankService', 'Falta el débito 25034 o el crédito 25035', 'Importe de 25034/25035 distinto a la orden', '25034 y 25035 en la misma moneda', 'Más de un 25034 o 25035', '25034/25035 fuera de la Caja de Ahorro', 'Faltan movimientos en IBS', 'Movimiento duplicado', 'Importe distinto', 'Cuenta distinta', 'COMPLETED sin registro en IBS', 'Movimiento de otro tipo de operación', 'Operación FAILED con movimientos en IBS', 'Operación en revisión manual con movimientos en IBS', 'Movimiento sin operación en BankService', 'Pendiente sin operación COMPLETED'];
+  const ROJAS = ['Débito/crédito 25034/25035 sin operación en BankService', 'Falta el débito 25034 o el crédito 25035', 'Importe de 25034/25035 distinto a la orden', 'Moneda de 25034/25035 distinta a la orden', 'Más de un 25034 o 25035', '25034/25035 fuera de la Caja de Ahorro', 'Orden con movimientos de compra/venta y 25034/25035', 'Faltan movimientos en IBS', 'Movimiento duplicado', 'Importe distinto', 'Cuenta distinta', 'COMPLETED sin registro en IBS', 'Movimiento de otro tipo de operación', 'Operación FAILED con movimientos en IBS', 'Operación en revisión manual con movimientos en IBS', 'Movimiento sin operación en BankService', 'Pendiente sin operación COMPLETED'];
   const AMARILLAS = ['Débito pendiente', 'Débito pendiente con saldo', 'Débito pendiente sin saldo', 'Por contabilizar', 'Operación en revisión manual'];
 
   // Indicadores de un lado (BUY / SELL) para el día (fecha de la orden en BankService).
@@ -17,6 +17,7 @@
     for (const m of ladoDef.movs) esperado[m.cod] = { n: 0, importe: 0, nExplicado: 0, importeExplicado: 0 };
     for (const o of ordenes) {
       if (o.clase === 'ignorada') continue; // ABANDONED sin movimientos: no se tiene en cuenta
+      if (o.clase === 'extra') continue; // sin 25001-25012: va en la sección 25034/25035 de su side
       if (o.status === 'FAILED') bs.failed++;
       else if (o.status !== 'COMPLETED') bs.revision++;
       if (o.clase === 'noCompletadaEnIbs') bs.noCompletadasEnIbs++;
@@ -119,54 +120,87 @@
     return { color, motivos: rojos.length || amarillos.length ? [...rojos, ...amarillos] : ['Todo OK'] };
   }
 
-  // 25034 (débito) / 25035 (crédito) del día, por moneda: cantidad e importe de cada uno
-  // y de las operaciones (comprobantes) completas y con diferencias.
-  function indicadoresExtra(datos, dia, def) {
+  // Sección 25034 (débito) / 25035 (crédito) de un side (def = config.extras[i]): las
+  // órdenes COMPLETED del día sin movimientos de compra/venta (clase 'extra') y los
+  // 25034/25035 de esa sección, por movimiento y moneda.
+  function indicadoresExtra(datos, dia, def, movsExtra) {
     const ok = (f) => !dia || f === dia;
-    const lista = (datos.extras || []).filter((x) => ok(x.fechaFiltro || x.fecha));
+    const mx = movsExtra || { debito: { cod: '25034', nombre: 'Débito' }, credito: { cod: '25035', nombre: 'Crédito' } };
     const vacio = () => ({ n: 0, importe: 0 });
     const por = {};
-    for (const m of def.movs) for (const mon of ['ARS', 'USD']) por[`${m.cod}|${mon}`] = vacio();
-    const comp = new Map();
+    for (const cod of [mx.debito.cod, mx.credito.cod]) for (const mon of ['ARS', 'USD']) por[`${cod}|${mon}`] = vacio();
+    const lista = (datos.extras || []).filter((x) => x.lado === def.lado && ok(x.fechaFiltro || x.fecha));
+    const sinOp = new Set();
+    let porTicket = 0;
     for (const x of lista) {
       const k = `${x.movcod}|${x.moneda}`;
       if (!por[k]) por[k] = vacio();
       por[k].n++;
       por[k].importe += x.importe;
-      if (!comp.has(x.comprobante)) comp.set(x.comprobante, x);
-      else if (x.clase === 'diferencia') comp.set(x.comprobante, x);
+      if (!x.conOperacion) sinOp.add(x.comprobante);
     }
-    const ops = { total: comp.size, ok: 0, diferencias: 0, sinOperacion: 0, porTicket: 0 };
-    for (const x of comp.values()) {
-      if (x.clase === 'diferencia') ops.diferencias++;
-      else ops.ok++;
-      if (!x.conOperacion) ops.sinOperacion++;
-      if (x.encontradoPor === 'ticket') ops.porTicket++;
+    const bs = { completadas: 0, ars: 0, usd: 0, ok: 0, diferencias: 0, pendientes: 0, sinRegistro: 0, porContabilizar: 0 };
+    // Lo que BankService espera de cada movimiento (débito en monedaDebito, crédito en monedaCredito).
+    const esperado = { [mx.debito.cod]: vacio(), [mx.credito.cod]: vacio() };
+    const ordenes = (datos.ordenes || []).filter((o) => o.clase === 'extra' && o.side === def.side && ok(o.fecha));
+    const conTicket = new Set();
+    for (const o of ordenes) {
+      bs.completadas++;
+      bs.ars += o.ars;
+      bs.usd += o.usd;
+      const e = o.extraEstado;
+      if (e === 'ok') bs.ok++;
+      else if (e === 'pendiente') bs.pendientes++;
+      else if (e === 'sinRegistro') bs.sinRegistro++;
+      else if (e === 'porContabilizar') bs.porContabilizar++;
+      else bs.diferencias++;
+      const imp = (mon) => (mon === 'USD' ? o.usd : o.ars);
+      esperado[mx.debito.cod].n++;
+      esperado[mx.debito.cod].importe += imp(def.monedaDebito);
+      esperado[mx.credito.cod].n++;
+      esperado[mx.credito.cod].importe += imp(def.monedaCredito);
     }
-    // Órdenes de BankService de esas operaciones (por comprobante o por ticket).
-    const ordenPorId = new Map((datos.ordenes || []).map((o) => [o.id, o]));
-    const bs = { completadas: 0, ars: 0, usd: 0, noCompletadas: 0 };
-    for (const id of new Set([...comp.values()].map((x) => x.ordenId).filter(Boolean))) {
-      const o = ordenPorId.get(id);
-      if (!o) continue;
-      if (o.status === 'COMPLETED') {
-        bs.completadas++;
-        bs.ars += o.ars;
-        bs.usd += o.usd;
-      } else bs.noCompletadas++;
-    }
+    for (const x of lista) if (x.encontradoPor === 'ticket') conTicket.add(x.ordenId);
+    porTicket = conTicket.size;
+    const pendientes = (datos.pendientes || []).filter((p) => p.lado === def.lado && ok(p.fecha));
     const excepciones = datos.excepciones.filter((e) => e.lado === def.lado && ok(e.fecha));
-    const [deb, cre] = [def.movs.find((m) => m.tipo === 'debito').cod, def.movs.find((m) => m.tipo === 'credito').cod];
-    const colores = { ops: ops.diferencias ? 'err' : 'ok' };
-    return { por, ops, bs, colores, excepciones, deb, cre };
+    // 25034/25035 de órdenes que no van en esta sección: con movimientos de compra/venta,
+    // FAILED o en revisión; y débitos pendientes sin orden COMPLETED.
+    const OTRAS = ['Orden con movimientos de compra/venta y 25034/25035', 'Operación FAILED con movimientos en IBS', 'Operación en revisión manual con movimientos en IBS', 'Pendiente sin operación COMPLETED'];
+    const otras = excepciones.filter((e) => OTRAS.includes(e.tipo)).length;
+    const ibsDe = (cod, mon) => por[`${cod}|${mon}`] || vacio();
+    const colorMov = (cod, mon) => {
+      const v = ibsDe(cod, mon);
+      // Amarillo solo si la diferencia se explica por pendientes o por contabilizar.
+      return v.n === esperado[cod].n && v.importe === esperado[cod].importe ? 'ok' : !bs.diferencias && !bs.sinRegistro && (bs.pendientes || bs.porContabilizar) ? 'warn' : 'err';
+    };
+    const colores = {
+      deb: colorMov(mx.debito.cod, def.monedaDebito),
+      cre: colorMov(mx.credito.cod, def.monedaCredito),
+      ok: bs.ok === bs.completadas ? 'ok' : '',
+      diferencias: bs.diferencias + bs.sinRegistro ? 'err' : bs.porContabilizar ? 'warn' : 'ok',
+      pendientes: bs.pendientes ? 'warn' : 'ok',
+      sinOperacion: sinOp.size ? 'err' : 'ok',
+      otras: otras ? 'err' : 'ok',
+    };
+    return { lado: def.lado, por, esperado, bs, porTicket, sinOperacion: sinOp.size, otras, pendientes, colores, excepciones, deb: mx.debito.cod, cre: mx.credito.cod };
   }
 
+  // Semáforo de una sección 25034/25035: el color del peor indicador.
   function semaforoExtra(ind) {
     const rojos = [];
-    if (ind.ops.diferencias) rojos.push(`${ind.ops.diferencias} operación(es) con diferencias`);
-    if (ind.ops.sinOperacion) rojos.push(`${ind.ops.sinOperacion} sin operación en BankService`);
-    if (ind.bs && ind.bs.noCompletadas) rojos.push(`${ind.bs.noCompletadas} orden(es) de BankService que no están COMPLETED`);
-    return { color: rojos.length ? 'rojo' : 'verde', motivos: rojos.length ? rojos : ['Todo OK'] };
+    const amarillos = [];
+    const { bs, colores } = ind;
+    if (colores.deb === 'err') rojos.push(`Débitos ${ind.deb} no coinciden con BankService`);
+    if (colores.cre === 'err') rojos.push(`Créditos ${ind.cre} no coinciden con BankService`);
+    if (bs.diferencias) rojos.push(`${bs.diferencias} orden(es) con diferencias en 25034/25035`);
+    if (bs.sinRegistro) rojos.push(`${bs.sinRegistro} orden(es) COMPLETED sin registro en IBS`);
+    if (ind.sinOperacion) rojos.push(`${ind.sinOperacion} comprobante(s) de 25034/25035 sin operación en BankService`);
+    if (ind.otras) rojos.push(`${ind.otras} 25034/25035 de órdenes con compra/venta, FAILED, en revisión o pendientes sin orden`);
+    if (bs.pendientes) amarillos.push(`${bs.pendientes} orden(es) con débito pendiente`);
+    if (bs.porContabilizar) amarillos.push(`${bs.porContabilizar} orden(es) por contabilizar`);
+    const color = rojos.length ? 'rojo' : amarillos.length ? 'amarillo' : 'verde';
+    return { color, motivos: rojos.length || amarillos.length ? [...rojos, ...amarillos] : ['Todo OK'] };
   }
 
   const api = { indicadores, estados, semaforo, indicadoresExtra, semaforoExtra, ROJAS, AMARILLAS };
