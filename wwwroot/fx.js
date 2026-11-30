@@ -220,7 +220,6 @@
       const tip = color ? `BankService espera ${fmtNum(esperado[cod].n)} por ${dinero(mon, esperado[cod].importe)}` : '';
       return tile(`${cod} ${nombre} · ${nombreMon(mon)}`, fmtNum(x.n), dinero(mon, x.importe), color || '', tip);
     };
-    const otraMon = (mon) => (mon === 'USD' ? 'ARS' : 'USD');
     const tc = bs.usd ? Math.round((bs.ars / bs.usd) * 100) : 0;
     return `<h3><span class="tcc-semaforo ${s.color}" role="img" title="${esc(tit)}" aria-label="${esc(tit)}"></span>${esc(def.titulo)}</h3>` +
       `<div class="tcc-grilla">` +
@@ -230,7 +229,6 @@
       tile('Tipo de cambio promedio', bs.usd ? dinero('ARS', tc) : '—', 'pesos / USD de las órdenes COMPLETED') +
       `</div><div class="tcc-grilla" style="margin-top: 10px;">` +
       t(ind.deb, 'Débito', def.monedaDebito, colores.deb) + t(ind.cre, 'Crédito', def.monedaCredito, colores.cre) +
-      t(ind.deb, 'Débito', otraMon(def.monedaDebito)) + t(ind.cre, 'Crédito', otraMon(def.monedaCredito)) +
       `</div><div class="tcc-grilla" style="margin-top: 10px;">` +
       tile('Órdenes OK en IBS', fmtNum(bs.ok), `de ${fmtNum(bs.completadas)} COMPLETED${ind.porTicket ? ` · ${fmtNum(ind.porTicket)} encontradas por ticket` : ''}`, colores.ok) +
       tile('Órdenes con débito pendiente', fmtNum(bs.pendientes), '', colores.pendientes) +
