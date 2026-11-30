@@ -309,3 +309,24 @@ test('25034/25035 sin orden en BankService: débito en USD y crédito en pesos v
   assert.deepStrictEqual([compra.sinOperacion, compra.por['25034|USD'].n, compra.por['25035|ARS'].n], [1, 1, 1]);
   assert.strictEqual(config.lados.find((l) => l.lado === 'SELL').titulo, 'IBS - FX Compra de USD (25007 - 25012)');
 });
+
+test('25034/25035: un ticket que coincide con el comprobante de otra orden no se cruza con la equivocada', () => {
+  const r = conciliar({
+    movimientos: [
+      ...movsDe('300', 'BUY', 1600000, 1000), // BUY 300 con sus 25001-25006
+      extra('300', '25034', '2', 1000), extra('300', '25035', '0', 1600000), // 25034/25035 del ticket 300 (SELL 60)
+      ...movsDe('301', 'BUY', 1600000, 1000), extra('301', '25035', '0', 5), // compra del banco: sin otra orden, va a Compra
+    ],
+    pendientes: [],
+    ordenes: [o('300'), o('301'), o('60', { side: 'SELL', ticket: '300' })],
+    config,
+  });
+  assert.deepStrictEqual(r.extras.map((x) => [x.comprobante, x.ordenId, x.encontradoPor, x.lado]), [
+    ['300', 'fxo_60', 'ticket', 'EXTRA_COMPRA'], ['300', 'fxo_60', 'ticket', 'EXTRA_COMPRA'], ['301', 'fxo_301', 'comprobante', 'EXTRA_COMPRA'],
+  ]);
+  assert.strictEqual(r.ordenes.find((x) => x.id === 'fxo_60').extraEstado, 'ok');
+  // La 301 ya tiene sus 25001-25006: el 25035 en pesos va a "Otros" de la compra (por la moneda), no de la venta.
+  assert.deepStrictEqual(r.excepciones.filter((e) => e.tipo === TIPOS.EXTRA_DOBLE).map((e) => [e.comprobante, e.lado]), [['301', 'EXTRA_COMPRA']]);
+  const venta = calculo.indicadoresExtra(r, null, config.extras.find((e) => e.side === 'BUY'), config.movsExtra);
+  assert.strictEqual(venta.otras, 0);
+});
