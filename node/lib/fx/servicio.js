@@ -51,7 +51,7 @@ order by c.nrodoc, c.moncod, c.cuecod`;
 const movsCliente = new Set(config.lados.flatMap((l) => l.movs.filter((m) => m.titular === 'cliente').map((m) => m.cod)));
 
 async function completarCuentas(querySybase, excepciones, avisos) {
-  const sinCuenta = excepciones.filter((e) => !e.cuenta && /^\d+$/.test(String(e.cuit || '')) && config.monedas[e.moneda] != null && ['Faltan movimientos en IBS', 'COMPLETED sin registro en IBS'].includes(e.tipo) && movsCliente.has(e.movcod));
+  const sinCuenta = excepciones.filter((e) => !e.cuenta && /^\d+$/.test(String(e.cuit || '')) && config.monedas[e.moneda] != null && ['Faltan movimientos en IBS', 'COMPLETED sin registro en IBS', 'Falta el débito 25034 o el crédito 25035'].includes(e.tipo) && (movsCliente.has(e.movcod) || String(e.lado).startsWith('EXTRA_')));
   if (sinCuenta.length === 0) return;
   try {
     const cuentas = new Map();
@@ -135,7 +135,7 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
   // ceros a la izquierda. Si la orden está, se concilia con ella (se desestima como
   // "sin operación"); si no está, queda como diferencia.
   const conOrden = new Set(ordenes.map((o) => o.comprobante));
-  const codExtra = new Set((config.extras || { movs: [] }).movs.map((m) => m.cod));
+  const codExtra = new Set(config.movsExtra ? [config.movsExtra.debito.cod, config.movsExtra.credito.cod] : []);
   const sinOrden = [...new Set(mov.movimientos.filter((m) => !codExtra.has(m.movcod)).map((m) => m.comprobante))].filter((c) => c && !conOrden.has(c));
   if (sinOrden.length > 0) {
     const encontradas = [];
@@ -187,7 +187,9 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
     try {
       for (let i = 0; i < buscar.length; i += 200) {
         const lote = buscar.slice(i, i + 200);
-        const filasIbs = await querySybase(consultaPosteriores(lote.reduce((min, o) => (o.fecha < min ? o.fecha : min), desde), manana, lote.map((o) => o.comprobante)));
+        // Por comprobante y por ticket (los 25034/25035 pueden venir con el ticket).
+        const nros = [...new Set(lote.flatMap((o) => [o.comprobante, ...(/^\d{1,15}$/.test(o.ticket || '') ? [o.ticket] : [])]))];
+        const filasIbs = await querySybase(consultaPosteriores(lote.reduce((min, o) => (o.fecha < min ? o.fecha : min), desde), manana, nros));
         for (const m of ibs.normalizarMovimientos(filasIbs, config).movimientos) {
           const clave = `${m.comprobante}|${m.movcod}|${m.fecha}|${m.importe}|${m.cuecod}`;
           if (ya.has(clave)) continue;
@@ -204,10 +206,10 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
 
   const r = conciliar({ movimientos: mov.movimientos, pendientes: pend.pendientes, ordenes, config });
   await completarCuentas(querySybase, r.excepciones, avisos);
-  return { rango: { desde, hasta }, generado: ahora, lados: config.lados, extrasDef: config.extras, ultimaCarga: await ultimaCarga(rootDir), avisos, ...r };
+  return { rango: { desde, hasta }, generado: ahora, lados: config.lados, extrasDef: config.extras, movsExtraDef: config.movsExtra, ultimaCarga: await ultimaCarga(rootDir), avisos, ...r };
 }
 
-// Historia: un registro por día y lado (lo último conciliado).
+// Historia: un registro por día y lado (lo último conciliado), con su sección 25034/25035.
 function resumenPorDia(datos) {
   const dias = [...new Set(datos.ordenes.map((o) => o.fecha))].filter((f) => f >= datos.rango.desde && f < datos.rango.hasta);
   const out = [];
@@ -215,12 +217,19 @@ function resumenPorDia(datos) {
     for (const l of config.lados) {
       const ind = calculo.indicadores(datos, fecha, l);
       const sem = calculo.semaforo(ind, l);
+      // La sección 25034/25035 del mismo side se suma al registro del lado (compra o venta).
+      const def = (config.extras || []).find((e) => e.side === l.lado);
+      const ie = def ? calculo.indicadoresExtra(datos, fecha, def, config.movsExtra) : null;
+      const se = ie ? calculo.semaforoExtra(ie) : { color: 'verde' };
+      const pendExtra = (moneda) => (ie ? datos.pendientes.filter((p) => p.lado === def.lado && p.fecha === fecha && p.conOperacion && String(p.moncod) === String(config.monedas[moneda])).reduce((t, p) => t + p.importe, 0) : 0);
+      const color = [sem.color, se.color].includes('rojo') ? 'rojo' : [sem.color, se.color].includes('amarillo') ? 'amarillo' : 'verde';
+      const eb = ie ? ie.bs : { completadas: 0, ok: 0, pendientes: 0, diferencias: 0, sinRegistro: 0, porContabilizar: 0, ars: 0, usd: 0 };
       out.push({
         fecha, lado: l.lado,
-        completadas: ind.bs.completadas, completas: ind.bs.completas, pendientes: ind.bs.pendientes,
-        diferencias: ind.bs.incompletas + ind.bs.sinRegistro + ind.bs.porContabilizar,
-        importeArs: ind.bs.ars, importeUsd: ind.bs.usd, pendArs: ind.bs.pendArs, pendUsd: ind.bs.pendUsd,
-        excepciones: ind.excepciones.length, semaforo: sem.color,
+        completadas: ind.bs.completadas + eb.completadas, completas: ind.bs.completas + eb.ok, pendientes: ind.bs.pendientes + eb.pendientes,
+        diferencias: ind.bs.incompletas + ind.bs.sinRegistro + ind.bs.porContabilizar + eb.diferencias + eb.sinRegistro + eb.porContabilizar,
+        importeArs: ind.bs.ars + eb.ars, importeUsd: ind.bs.usd + eb.usd, pendArs: ind.bs.pendArs + pendExtra('ARS'), pendUsd: ind.bs.pendUsd + pendExtra('USD'),
+        excepciones: ind.excepciones.length + (ie ? ie.excepciones.length : 0), semaforo: color,
       });
     }
   }

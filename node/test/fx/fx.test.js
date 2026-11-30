@@ -60,7 +60,10 @@ function escenario() {
 test('conciliar: clases de órdenes y excepciones', () => {
   const r = escenario();
   const clase = Object.fromEntries(r.ordenes.map((x) => [x.id, x.clase]));
-  assert.deepStrictEqual(clase, { fxo_10: 'completa', fxo_11: 'pendiente', fxo_12: 'incompleta', fxo_13: 'completa', fxo_14: 'completa', fxo_f: '', fxo_16: 'noCompletadaEnIbs', fxo_99: 'porContabilizar' });
+  assert.deepStrictEqual(clase, { fxo_10: 'completa', fxo_11: 'pendiente', fxo_12: 'incompleta', fxo_13: 'completa', fxo_14: 'completa', fxo_f: '', fxo_16: 'noCompletadaEnIbs', fxo_99: 'extra' });
+  // La 99 no tiene 25001-25012: va en la sección 25034/25035 de compra, por contabilizar.
+  assert.strictEqual(r.ordenes.find((x) => x.id === 'fxo_99').extraEstado, 'porContabilizar');
+  assert.strictEqual(r.excepciones.find((e) => e.comprobante === '99').lado, 'EXTRA_BUY');
   const tipos = r.excepciones.map((e) => `${e.tipo}|${e.comprobante}`).sort();
   assert.deepStrictEqual(tipos, [
     `${TIPOS.PENDIENTE}|11`, `${TIPOS.FALTAN}|12`, `${TIPOS.DUPLICADO}|13`, `${TIPOS.IMPORTE}|14`, `${TIPOS.IMPORTE}|14`, `${TIPOS.IMPORTE}|14`,
@@ -77,13 +80,16 @@ test('indicadores y semáforo por lado', () => {
   const datos = { ...r, lados: config.lados };
   const [compra, venta] = config.lados;
   const ic = calculo.indicadores(datos, '2026-11-04', compra);
-  assert.strictEqual(ic.bs.completadas, 5);
-  assert.deepStrictEqual([ic.bs.completas, ic.bs.pendientes, ic.bs.incompletas, ic.bs.porContabilizar, ic.bs.noCompletadasEnIbs, ic.bs.failed, ic.bs.revision], [2, 1, 1, 1, 1, 1, 1]);
+  // La 99 (sin 25001-25012) va en la sección 25034/25035.
+  assert.strictEqual(ic.bs.completadas, 4);
+  assert.deepStrictEqual([ic.bs.completas, ic.bs.pendientes, ic.bs.incompletas, ic.bs.porContabilizar, ic.bs.noCompletadasEnIbs, ic.bs.failed, ic.bs.revision], [2, 1, 1, 0, 1, 1, 1]);
   // Solo movimientos de órdenes COMPLETED (la 16 no cuenta). 25003: 10 y 13 -> rojo.
   assert.strictEqual(ic.ibs['25003'].n, 2);
   assert.strictEqual(ic.colores['25003'].n, 'err');
-  // 25001: 10, 11, 12, 13 en IBS + la 99 por contabilizar = 5 esperadas -> amarillo.
-  assert.deepStrictEqual([ic.ibs['25001'].n, ic.colores['25001'].n], [4, 'warn']);
+  // 25001: 10, 11, 12, 13 en IBS = 4 esperadas.
+  assert.deepStrictEqual([ic.ibs['25001'].n, ic.colores['25001'].n], [4, 'ok']);
+  const ie = calculo.indicadoresExtra(datos, '2026-11-04', config.extras[0], config.movsExtra);
+  assert.deepStrictEqual([ie.bs.completadas, ie.bs.porContabilizar, calculo.semaforoExtra(ie).color], [1, 1, 'amarillo']);
   assert.strictEqual(calculo.semaforo(ic, compra).color, 'rojo');
   const iv = calculo.indicadores(datos, '2026-11-04', venta);
   assert.strictEqual(iv.colores['25008'].importe, 'err');
@@ -95,7 +101,7 @@ test('indicadores y semáforo por lado', () => {
 
 test('reporte PDF del día', () => {
   const r = escenario();
-  const datos = { ...r, lados: config.lados, rango: { desde: '2026-11-04', hasta: '2026-11-05' }, generado: '2026-11-05 09:00:00', avisos: [], ultimaCarga: null };
+  const datos = { ...r, lados: config.lados, extrasDef: config.extras, movsExtraDef: config.movsExtra, rango: { desde: '2026-11-04', hasta: '2026-11-05' }, generado: '2026-11-05 09:00:00', avisos: [], ultimaCarga: null };
   const pdf = generarReporte({ datos, dia: '2026-11-04', usuario: 'auditor', ahora: new Date('2026-11-05T12:00:00Z') });
   assert.ok(pdf.buffer.slice(0, 5).toString() === '%PDF-');
   assert.match(pdf.nombre, /^conciliacion-fx-2026-11-04-/);
@@ -227,47 +233,70 @@ test('nombre del cliente: se lee del archivo y una recarga lo completa en las ó
 });
 
 test('COMPLETED sin registro en IBS: un renglón por cada pata', () => {
+  // La 5 no tiene ningún movimiento: va en IBS - FX Compra (25034 - 25035), una fila por pata.
   const r = conciliar({ movimientos: [...movsDe('10', 'BUY', 1600000, 1000), ...movsDe('20', 'BUY', 100, 1)], pendientes: [], ordenes: [o('10'), o('5', { nombre: 'PEREZ JUAN' })], config });
   const f = r.excepciones.filter((e) => e.tipo === TIPOS.SIN_REGISTRO);
-  assert.deepStrictEqual(f.map((e) => [e.comprobante, e.movcod, e.titular, e.moneda, e.importe, e.cuenta]), [
+  assert.deepStrictEqual(f.map((e) => [e.comprobante, e.lado, e.movcod, e.titular, e.moneda, e.importe]), [
+    ['5', 'EXTRA_BUY', '25034', 'PEREZ JUAN', 'ARS', 1600000], ['5', 'EXTRA_BUY', '25035', 'PEREZ JUAN', 'USD', 1000],
+  ]);
+  assert.match(f[0].detalle, /^Falta el 25034 \(Débito pesos\) por \$ 16\.000,00\. IBS no tiene ningún movimiento/);
+  const ie = calculo.indicadoresExtra(r, '2026-11-04', config.extras[0], config.movsExtra);
+  assert.strictEqual(ie.bs.sinRegistro, 1);
+  // Con un movimiento de la otra operación se queda en compra: las 6 patas.
+  const r2 = conciliar({ movimientos: [...movsDe('10', 'BUY', 1600000, 1000), ...movsDe('5', 'SELL', 1600000, 1000).slice(0, 1)], pendientes: [], ordenes: [o('10'), o('5', { nombre: 'PEREZ JUAN' })], config });
+  const f2 = r2.excepciones.filter((e) => e.tipo === TIPOS.SIN_REGISTRO);
+  assert.deepStrictEqual(f2.map((e) => [e.comprobante, e.movcod, e.titular, e.moneda, e.importe, e.cuenta]), [
     ['5', '25001', 'Cocos Capital S.A.', 'ARS', 1600000, '11000524'], ['5', '25002', 'PEREZ JUAN', 'ARS', 1600000, ''], ['5', '25003', 'PEREZ JUAN', 'ARS', 1600000, ''],
     ['5', '25004', 'PEREZ JUAN', 'USD', 1000, ''], ['5', '25005', 'PEREZ JUAN', 'USD', 1000, ''], ['5', '25006', 'Cocos Capital S.A.', 'USD', 1000, '11000525'],
   ]);
-  assert.match(f[0].detalle, /^Falta el 25001 \(Cuenta Corriente 11000524 · pesos\) por \$ 16\.000,00\. IBS no tiene ninguno/);
-  // Los indicadores siguen contando órdenes.
-  const ind = calculo.indicadores({ ...r, lados: config.lados }, '2026-11-04', config.lados[0]);
-  assert.strictEqual(ind.bs.sinRegistro, 1);
+  assert.strictEqual(calculo.indicadores({ ...r2, lados: config.lados }, '2026-11-04', config.lados[0]).bs.sinRegistro, 1);
 });
 
 // 25034 (débito) / 25035 (crédito): cambio de moneda en las Cajas de Ahorro del cliente.
 const extra = (comp, cod, moncod, importe, x = {}) => ({ usuario: '123123123', sistcod: '5', moncod, cuecod: moncod === '2' ? '5002' : '5000', fecha: '2026-11-04', comprobante: comp, movcod: cod, signo: 1, importe, ...x });
 
-test('25034/25035: débito en una moneda y crédito en la otra, por el importe de la orden', () => {
+test('25034/25035: las órdenes sin 25001-25012 van a la sección de su side', () => {
   const r = conciliar({
     movimientos: [
+      ...movsDe('10', 'BUY', 1600000, 1000), // compra con sus 6 movimientos: queda en IBS - FX Compra de USD
+      ...movsDe('11', 'BUY', 1600000, 1000), extra('11', '25035', '2', 1000), // compra con 25001-25006 y además un 25035
       extra('40', '25034', '0', 1600000), extra('40', '25035', '2', 1000), // OK: por comprobante
-      extra('T41', '25034', '2', 1000), extra('T41', '25035', '0', 1600000), // OK: por ticket
+      extra('941', '25034', '0', 1600000), extra('941', '25035', '2', 1000), // OK: por ticket
       extra('42', '25034', '0', 1600000), // falta el crédito
-      extra('43', '25034', '0', 1600000), extra('43', '25035', '0', 1600000), // misma moneda
+      extra('43', '25034', '0', 1600000), extra('43', '25035', '0', 1600000), // crédito en pesos (la compra acredita USD)
       extra('44', '25034', '0', 1500000), extra('44', '25035', '2', 1000), // importe distinto a la orden
-      extra('99', '25034', '0', 100), extra('99', '25035', '2', 1), // sin orden en BankService
       extra('45', '25034', '0', 1600000, { sistcod: '3' }), extra('45', '25035', '2', 1000), // fuera de la Caja de Ahorro
+      extra('99', '25034', '0', 100), // sin orden en BankService: débito en pesos -> compra
+      extra('50', '25034', '2', 1000), extra('50', '25035', '0', 1600000), // venta OK: débito USD, crédito pesos
+      extra('52', '25035', '0', 1600000), // venta con el débito en pendientes
     ],
-    pendientes: [],
-    ordenes: [o('40'), o('41', { ticket: 'T41' }), o('42'), o('43'), o('44'), o('45')].map((x) => ({ ...x, fecha: '2026-10-01' })),
+    pendientes: [{ moncod: '2', cuecod: '5002', comprobante: '52', movcod: '25034', importe: 1000, fechaOrigen: '2026-10-01', motivo: 'Sin saldo' }],
+    ordenes: [o('10'), o('11'),
+      ...[o('40'), o('41', { ticket: '941' }), o('42'), o('43'), o('44'), o('45'), o('50', { side: 'SELL' }), o('51', { side: 'SELL' }), o('52', { side: 'SELL' })].map((x) => ({ ...x, fecha: '2026-10-01' }))],
     config,
   });
-  const tipos = r.excepciones.filter((e) => e.lado === 'EXTRA').map((e) => `${e.comprobante}|${e.tipo}`).sort();
-  assert.deepStrictEqual(tipos, [
-    `42|${TIPOS.EXTRA_FALTA}`, `43|${TIPOS.EXTRA_MONEDA}`, `44|${TIPOS.EXTRA_IMPORTE}`, `45|${TIPOS.EXTRA_CUENTA}`, `99|${TIPOS.EXTRA_SIN_OPERACION}`,
+  const clase = Object.fromEntries(r.ordenes.map((x) => [x.comprobante, x.clase]));
+  assert.deepStrictEqual([clase['10'], clase['11'], clase['40'], clase['50']], ['completa', 'completa', 'extra', 'extra']);
+  const exc = (lado) => r.excepciones.filter((e) => e.lado === lado).map((e) => `${e.comprobante}|${e.movcod}|${e.tipo}`).sort();
+  assert.deepStrictEqual(exc('EXTRA_BUY'), [
+    `11||${TIPOS.EXTRA_DOBLE}`, `42|25035|${TIPOS.EXTRA_FALTA}`, `43|25035|${TIPOS.EXTRA_MONEDA}`, `44|25034|${TIPOS.EXTRA_IMPORTE}`, `45|25034|${TIPOS.EXTRA_CUENTA}`, `99||${TIPOS.EXTRA_SIN_OPERACION}`,
   ].sort());
+  assert.deepStrictEqual(exc('EXTRA_SELL'), [`51|25034|${TIPOS.SIN_REGISTRO}`, `51|25035|${TIPOS.SIN_REGISTRO}`, `52|25034|${TIPOS.PENDIENTE}`].sort());
+  const sr = r.excepciones.filter((e) => e.comprobante === '51');
+  assert.deepStrictEqual(sr.map((e) => [e.moneda, e.importe]), [['USD', 1000], ['ARS', 1600000]]);
   // No ensucian la compra y la venta.
-  assert.ok(!r.excepciones.some((e) => [TIPOS.OTRO_LADO, TIPOS.SIN_OPERACION, TIPOS.FALTAN].includes(e.tipo)));
-  const ind = calculo.indicadoresExtra(r, '2026-11-04', config.extras);
-  assert.deepStrictEqual(ind.ops, { total: 7, ok: 2, diferencias: 5, sinOperacion: 1, porTicket: 1 });
-  assert.deepStrictEqual([ind.por['25034|ARS'].n, ind.por['25034|USD'].n, ind.por['25035|ARS'].n, ind.por['25035|USD'].n], [6, 1, 2, 4]);
-  // Órdenes de BankService de esas operaciones: 40, 41 (ticket), 42, 43, 44, 45.
-  assert.deepStrictEqual(ind.bs, { completadas: 6, ars: 6 * 1600000, usd: 6 * 1000, noCompletadas: 0 });
-  assert.strictEqual(calculo.semaforoExtra(ind).color, 'rojo');
-  assert.strictEqual(r.extras.find((x) => x.comprobante === 'T41').encontradoPor, 'ticket');
+  assert.ok(!r.excepciones.some((e) => ['BUY', 'SELL'].includes(e.lado)));
+  const indBuy = calculo.indicadores({ ...r, lados: config.lados }, null, config.lados[0]);
+  assert.strictEqual(indBuy.bs.completadas, 2);
+  const [defBuy, defSell] = config.extras;
+  const ib = calculo.indicadoresExtra(r, null, defBuy, config.movsExtra);
+  assert.deepStrictEqual([ib.bs.completadas, ib.bs.ok, ib.bs.diferencias, ib.bs.ars, ib.bs.usd], [6, 2, 4, 6 * 1600000, 6 * 1000]);
+  assert.deepStrictEqual([ib.sinOperacion, ib.otras, ib.porTicket], [1, 1, 1]);
+  assert.deepStrictEqual([ib.por['25034|ARS'].n, ib.por['25034|USD'].n, ib.por['25035|ARS'].n, ib.por['25035|USD'].n], [7, 0, 1, 5]);
+  assert.strictEqual(calculo.semaforoExtra(ib).color, 'rojo');
+  const is = calculo.indicadoresExtra(r, '2026-10-01', defSell, config.movsExtra);
+  assert.deepStrictEqual([is.bs.completadas, is.bs.ok, is.bs.sinRegistro, is.bs.pendientes], [3, 1, 1, 1]);
+  assert.deepStrictEqual([is.colores.deb, is.colores.cre], ['err', 'err']); // hay una sin registro
+  assert.strictEqual(calculo.semaforoExtra(is).color, 'rojo');
+  assert.strictEqual(r.extras.find((x) => x.comprobante === '941').encontradoPor, 'ticket');
 });
