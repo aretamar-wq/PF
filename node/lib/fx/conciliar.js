@@ -410,7 +410,10 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
         }
       }
       r.extraPatas[pata.cod] = diferencias > d0 ? 'diferencia' : 'ok';
-      for (const x of mvs) x.clase = r.extraPatas[pata.cod];
+      for (const x of mvs) {
+        x.clase = r.extraPatas[pata.cod];
+        x.enSeccion = true; // cruza por comprobante (o ticket) con una orden de esta sección
+      }
     }
     r.extraEstado = diferencias ? 'diferencia' : pendiente ? 'pendiente' : 'ok';
   }
