@@ -359,22 +359,28 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
     if (lista.length === 0 && pends.length === 0) {
       if ((Number(r.comprobante) || 0) < mayorComprobante || (ultimoDiaIbs && r.fecha < ultimoDiaIbs)) {
         r.extraEstado = 'sinRegistro';
+        r.extraPatas = Object.fromEntries(patas.map((pata) => [pata.cod, 'sinRegistro']));
         for (const pata of patas) {
           exc(TIPOS.SIN_REGISTRO, { ...base, movcod: pata.cod, moneda: pata.moneda, importe: esperado(pata.moneda), detalle: `Falta el ${pata.cod} (${nombrePata(pata)}) por ${dinero(pata.moneda, esperado(pata.moneda))}. IBS no tiene ningún movimiento de la orden (ni 25001-25012 ni 25034/25035) ni débitos pendientes.` });
         }
       } else {
         r.extraEstado = 'porContabilizar';
+        r.extraPatas = Object.fromEntries(patas.map((pata) => [pata.cod, 'porContabilizar']));
         exc(TIPOS.POR_CONTABILIZAR, { ...base, detalle: `Faltan sus movimientos 25034/25035 en IBS: el comprobante es posterior al mayor de IBS (${mayorComprobante}), todavía puede contabilizarse.` });
       }
       continue;
     }
     let diferencias = 0;
     let pendiente = false;
+    // Estado de cada pata (25034 / 25035): ok, pendiente, falta o diferencia.
+    r.extraPatas = {};
     const cuentaDe = (pata) => (lista.find((x) => x.moneda === pata.moneda) || pends.find((p) => monedaDe(p.moncod) === pata.moneda) || {}).cuecod || '';
     for (const pata of patas) {
       const mvs = lista.filter((x) => x.movcod === pata.cod);
+      const d0 = diferencias;
       if (mvs.length === 0) {
         const pend = pends.find((p) => p.movcod === pata.cod);
+        r.extraPatas[pata.cod] = pend ? 'pendiente' : 'falta';
         if (pend) {
           pendiente = true;
           const tipoPend = pend.saldo ? (pend.saldo.conSaldo ? TIPOS.PENDIENTE_CON_SALDO : TIPOS.PENDIENTE_SIN_SALDO) : TIPOS.PENDIENTE;
@@ -403,9 +409,10 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
           exc(TIPOS.EXTRA_CUENTA, { ...b, detalle: `El ${pata.cod} tiene que ir en la Caja de Ahorro del cliente (sistcod 5) y está en la cuenta ${x.cuecod} (sistcod ${x.sistcod || '?'}).` });
         }
       }
+      r.extraPatas[pata.cod] = diferencias > d0 ? 'diferencia' : 'ok';
+      for (const x of mvs) x.clase = r.extraPatas[pata.cod];
     }
     r.extraEstado = diferencias ? 'diferencia' : pendiente ? 'pendiente' : 'ok';
-    for (const x of lista) x.clase = diferencias ? 'diferencia' : 'ok';
   }
   // 25034/25035 de órdenes que no se concilian acá (con movimientos de compra/venta o
   // no COMPLETED) y sin orden en BankService.
