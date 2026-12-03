@@ -490,6 +490,37 @@ async function handleSaveOutput(req, res, session) {
   writeJsonResponse(res, 200, { ok: true, fileName });
 }
 
+// Durante la corrida, fila por fila: agrega una línea al archivo de salida de esa
+// corrida en files/ (lo crea con el encabezado si todavía no existe). Así, si el
+// proceso se corta en el medio (se cierra el navegador, se cae la red, un error),
+// el archivo ok/error ya tiene todas las filas procesadas hasta ese momento. Al
+// terminar, /api/save-output lo reescribe completo con el mismo contenido.
+async function handleAppendOutput(req, res, session) {
+  const payload = await readJsonBody(req);
+  const runId = String(payload.runId || '');
+  const variant = payload.variant === 'error' ? 'error' : 'ok';
+  const header = payload.header == null ? '' : String(payload.header);
+  const line = String(payload.line || '');
+  if (!flowEngine.RUN_ID_PATTERN.test(runId)) {
+    writeJsonResponse(res, 400, { error: 'Identificador de corrida inválido.' });
+    return;
+  }
+  if (!line || /[\r\n]/.test(line.replace(/"[^"]*"/g, ''))) {
+    writeJsonResponse(res, 400, { error: 'Línea inválida.' });
+    return;
+  }
+  if (!fs.existsSync(filesDir)) fs.mkdirSync(filesDir, { recursive: true });
+  const fileName = variant === 'error' ? `${runId}-error.csv` : `${runId}.csv`;
+  const filePath = path.join(filesDir, fileName);
+  if (!fs.existsSync(filePath)) {
+    fs.writeFileSync(filePath, header ? `${header}\r\n${line}` : line, 'utf8');
+    securityStore.writeSecurityLog(logsDir, `ARCHIVO DE SALIDA '${fileName}' iniciado por '${session.username}' (se completa fila por fila)`);
+  } else {
+    fs.appendFileSync(filePath, `\r\n${line}`, 'utf8');
+  }
+  writeJsonResponse(res, 200, { ok: true, fileName });
+}
+
 // El cliente llama a esto una sola vez, al terminar de procesar un CSV
 // completo (después de guardar los archivos ok/error con /api/save-output),
 // para anexarle al log de esa corrida (logs/http/) un resumen: qué flow fue,
@@ -2139,6 +2170,7 @@ async function handleRequest(req, res) {
     if (method === 'GET' && pathname === '/api/flows') return void handleFlowsGet(res);
     if (method === 'POST' && pathname === '/api/run') return void (await handleRun(req, res, session));
     if (method === 'POST' && pathname === '/api/save-output') return void (await handleSaveOutput(req, res, session));
+    if (method === 'POST' && pathname === '/api/append-output') return void (await handleAppendOutput(req, res, session));
     if (method === 'POST' && pathname === '/api/run-summary') return void (await handleRunSummaryPost(req, res, session));
     if (method === 'GET' && pathname === '/api/output-files') return void handleOutputFilesGet(res);
     if (method === 'GET' && pathname === '/api/dashboard') return void handleDashboardGet(parsedUrl, res);
