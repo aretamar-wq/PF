@@ -28,6 +28,7 @@ const conciliacionIbs = require('./lib/conciliacionIbs');
 const saldosCuentas = require('./lib/saldosCuentas');
 const informePendientes = require('./lib/informePendientes');
 const sybaseClient = require('./lib/sybaseClient');
+const sistemasAbiertos = require('./lib/sistemasAbiertos');
 const crypto = require('crypto');
 const transfCaCc = require('./lib/transfCaCc/servicio');
 const { generarReporte: generarReporteCaCc } = require('./lib/transfCaCc/reporte');
@@ -1855,6 +1856,21 @@ async function handleDbnConsultaEstadoPost(req, res, session) {
 const FECHA_PROCESO_QUERY =
   'SELECT sistcod, CONVERT(CHAR(10), fecproceso, 103) AS fecproceso FROM tgl_fechaproceso WHERE sistcod IN (3, 4, 5) AND succod = 1 AND estado = 10';
 
+// Alta de Plazo Fijos - File: antes de procesar el archivo (ver runFlowFromCsv en
+// wwwroot/app.js). Mismo requisito de rol que /api/run.
+async function handleSistemasAbiertosGet(res, session) {
+  if (!securityStore.testRoleCanRunFlow(session.role)) {
+    writeJsonResponse(res, 403, { error: `Tu rol ('${session.role}') no tiene permiso para ejecutar flows.` });
+    return;
+  }
+  const parametria = await parametriaStore.getParametria(rootDir);
+  try {
+    writeJsonResponse(res, 200, await sistemasAbiertos.consultar((sql) => sybaseClient.querySybase(parametria.sybase, sql)));
+  } catch (err) {
+    writeJsonResponse(res, 502, { error: `No se pudo consultar el estado de los sistemas en Sybase: ${err.message}` });
+  }
+}
+
 async function getFechaProcesoBancaria(parametria) {
   const rows = await sybaseClient.querySybase(parametria.sybase, FECHA_PROCESO_QUERY);
   if (rows.length !== 3) {
@@ -2150,6 +2166,7 @@ async function handleRequest(req, res) {
     if (method === 'POST' && pathname === '/api/dbn-consulta-rows') return void (await handleDbnConsultaRowsPost(req, res, session));
     if (method === 'POST' && pathname === '/api/dbn-consulta-estado') return void (await handleDbnConsultaEstadoPost(req, res, session));
     if (method === 'GET' && pathname === '/api/plazos-fijos-a-pagar') return void (await handlePlazosFijosAPagarGet(res, session));
+    if (method === 'GET' && pathname === '/api/sistemas-abiertos') return void (await handleSistemasAbiertosGet(res, session));
     if (method === 'GET' && pathname === '/api/transferencias-limite') return void (await handleTransferenciasLimiteGet(parsedUrl, res, session));
     if (method === 'POST' && pathname === '/api/plazos-fijos-pagados') return void (await handlePlazosFijosPagadosPost(req, res, session));
     if (method === 'GET' && pathname === '/api/parametria') return void (await handleParametriaGet(res, session));
