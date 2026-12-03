@@ -1038,6 +1038,13 @@ async function runFlowFromCsv() {
   // suma a ninguno de los dos.
   const contraasientoCounts = { ok: 0, error: 0 };
 
+  // Fuera del try: si la corrida se corta con un error, el catch igual guarda los
+  // archivos de salida con las filas procesadas hasta ahí (ver más abajo).
+  let batchLogFileName = null;
+  // Cuántas filas de pfDetailRows/errorRows ya se mandaron a files/ durante la corrida
+  // (ver flushOutputIncremental).
+  const enviadas = { ok: 0, error: 0 };
+
   try {
     const text = await readFileAsText(file);
     const parsedRows = parseCsvText(text);
@@ -1103,7 +1110,7 @@ async function runFlowFromCsv() {
     // node/lib/flowEngine.js) porque hace falta ANTES de la primera llamada a
     // /api/run — el servidor lo valida y lo reusa tal cual en vez de generar
     // uno nuevo (ver runFlowByName/runOnce).
-    let batchLogFileName = `http/${generateFallbackStamp()}-${flowLogNameFallback(flow)}.log`;
+    batchLogFileName = `http/${generateFallbackStamp()}-${flowLogNameFallback(flow)}.log`;
 
     // Para "Alta de Plazo Fijos - File": UNA sola consulta a Sybase con
     // todos los CUIT del archivo, antes de procesar ninguna fila — en vez
@@ -1735,6 +1742,8 @@ async function runFlowFromCsv() {
       const prefixed = rowEntries.map((entry) => ({ ...entry, name: `Fila ${rowNumber} — ${entry.name}` }));
       state.lastLog = state.lastLog.concat(prefixed);
       document.getElementById('saveLogBtn').disabled = state.lastLog.length === 0;
+      // Apenas termina la fila, su línea va al archivo de salida en files/.
+      await flushOutputIncremental(flow, batchLogFileName, enviadas);
     }
 
     let doneText = `Listo: ${rows.length} fila(s) procesada(s) en ${formatDurationShort(Date.now() - startedAt)}.`;
@@ -1897,7 +1906,22 @@ async function runFlowFromCsv() {
     }
     progressEl.textContent = doneText;
   } catch (err) {
-    alert('Error leyendo el CSV: ' + err.message);
+    // La corrida se cortó: igual se guardan (y descargan) los archivos de salida con
+    // las filas que se llegaron a procesar, para no perder el OK de lo que sí se hizo.
+    let guardados = '';
+    if (batchLogFileName && (state.pfDetailRows.length > 0 || state.errorRows.length > 0 || state.debinConsultaRows.length > 0)) {
+      try {
+        const saved = await saveOutputFiles(flow, batchLogFileName);
+        const savedFiles = [saved.batchOkFileName, saved.batchErrorFileName, saved.consultaOkFileName].filter(Boolean);
+        if (savedFiles.length > 0) guardados = ` Se guardaron las filas procesadas hasta el error en files/: ${savedFiles.join(', ')}.`;
+        const pasosOk = state.pfDetailRows.filter((r) => r.realizado === 's').length + state.debinDetailRows.filter((r) => r.realizado === 's').length;
+        await postRunSummary(batchLogFileName, flow.name, saved.consultaOkFileName || saved.batchOkFileName, saved.batchErrorFileName, pasosOk, state.errorRows.length);
+      } catch (saveErr) {
+        guardados = ` Tampoco se pudieron guardar los archivos de salida: ${saveErr.message}`;
+      }
+    }
+    progressEl.textContent = `La corrida se cortó por un error: ${err.message}.${guardados}`;
+    alert('Error procesando el CSV: ' + err.message + guardados);
   } finally {
     runBtn.disabled = false;
   }
@@ -2439,6 +2463,43 @@ async function saveOutputFile(runId, variant, kind, content) {
 // cuál de los dos tiene filas para saber cuál generar. debinDetailRows
 // sigue existiendo en memoria igual (lo usa el loop de consultas y el
 // conteo de pasosOk más abajo), solo dejó de volcarse a un archivo propio.
+// Columnas de pfout-...csv (archivo OK de "Alta de Plazo Fijos - File").
+const PF_OUT_HEADERS = ['numeroComprobante', 'cuit', 'apellidoNombre', 'operacion', 'vencimiento', 'tem', 'tna', 'importeNeto', 'montoCapital', 'montoInteres', 'otros', 'idMensaje', 'realizado'];
+
+// Durante la corrida, después de cada fila: manda a files/ (POST /api/append-output)
+// las líneas nuevas del archivo OK (pfDetailRows) y del de error (errorRows). Si el
+// proceso se corta en el medio (se cierra el navegador, se cae la red...), el
+// archivo de salida ya tiene todas las filas procesadas hasta ese momento y se puede
+// bajar desde "Archivos de salida". Al terminar, saveOutputFiles lo reescribe
+// completo y lo descarga como siempre. Un error acá no corta la corrida: solo se avisa
+// una vez en la consola (al final se guarda el archivo completo igual).
+async function flushOutputIncremental(flow, batchLogFileName, enviadas) {
+  if (!batchLogFileName) return;
+  const runId = deriveRunId(batchLogFileName, flow);
+  const enviar = async (variant, header, line) => {
+    const res = await apiFetch('/api/append-output', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ runId, variant, header, line }),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+  };
+  try {
+    while (enviadas.ok < state.pfDetailRows.length) {
+      const row = state.pfDetailRows[enviadas.ok];
+      await enviar('ok', PF_OUT_HEADERS.join(','), PF_OUT_HEADERS.map((h) => csvEscape(row[h])).join(','));
+      enviadas.ok++;
+    }
+    while (enviadas.error < state.errorRows.length) {
+      await enviar('error', null, state.errorRows[enviadas.error].map(csvEscape).join(','));
+      enviadas.error++;
+    }
+  } catch (err) {
+    if (!enviadas.avisado) console.warn('No se pudo guardar la fila en el archivo de salida (se guarda completo al final):', err.message);
+    enviadas.avisado = true;
+  }
+}
+
 async function saveOutputFiles(flow, batchLogFileName) {
   const result = { batchOkFileName: null, batchErrorFileName: null, consultaOkFileName: null };
   if (
@@ -2452,7 +2513,7 @@ async function saveOutputFiles(flow, batchLogFileName) {
   const batchRunId = deriveRunId(batchLogFileName, flow);
 
   if (state.pfDetailRows.length > 0) {
-    const headers = ['numeroComprobante', 'cuit', 'apellidoNombre', 'operacion', 'vencimiento', 'tem', 'tna', 'importeNeto', 'montoCapital', 'montoInteres', 'otros', 'idMensaje', 'realizado'];
+    const headers = PF_OUT_HEADERS;
     const lines = [headers.join(',')];
     for (const row of state.pfDetailRows) {
       lines.push(headers.map((h) => csvEscape(row[h])).join(','));
