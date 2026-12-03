@@ -1052,6 +1052,29 @@ async function runFlowFromCsv() {
       return;
     }
 
+    // Alta de Plazo Fijos - File: antes de nada, los sistemas 3 (Cuenta Corriente),
+    // 4 (Plazo Fijo) y 5 (Caja de Ahorro) tienen que estar abiertos en Sybase
+    // (tgl_fechaproceso, estado 10, misma fecha de proceso). Si no, no se procesa
+    // ninguna fila ni se genera ningún archivo de salida: solo se avisa en pantalla.
+    if (isPlazoFijoCocosFilesSqlFlow(flow)) {
+      progressEl.textContent = 'Verificando que los sistemas estén abiertos en Sybase...';
+      let estadoSistemas;
+      try {
+        const res = await apiFetch('/api/sistemas-abiertos');
+        estadoSistemas = await res.json();
+        if (!res.ok) throw new Error(estadoSistemas.error || 'error desconocido.');
+      } catch (err) {
+        progressEl.textContent = `No se procesó el archivo: no se pudo verificar que los sistemas estén abiertos en Sybase (${err.message})`;
+        alert(progressEl.textContent);
+        return;
+      }
+      if (!estadoSistemas.abiertos) {
+        progressEl.textContent = `No se procesó el archivo. ${estadoSistemas.motivo} No se ejecutó ninguna operación ni se generó ningún archivo de salida.`;
+        alert(progressEl.textContent);
+        return;
+      }
+    }
+
     // Antes de tocar nada: chequear qué (cuit, numeroComprobante) del archivo
     // ya se procesaron con éxito antes — evita duplicar una operación
     // bancaria real por subir el mismo archivo dos veces (o repetir un
