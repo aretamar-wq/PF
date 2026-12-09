@@ -46,20 +46,75 @@ async function findDuplicateOperations(rootDir, operations) {
     params.push(String(op.cuit), String(op.numeroComprobante));
   }
 
+  // SELECT *: trae también el resultado del alta original (operación, vencimiento,
+  // importe neto, TNA, TEM...) para informarlo en el archivo de salida cuando la fila
+  // se repite. tem/monto_capital/monto_interes/otros pueden no existir en una base
+  // sin el ALTER (ver deploy/mariadb-schema.sql): quedan vacíos.
   const rows = await db.query(
     rootDir,
-    `SELECT cuit, numero_comprobante, id_mensaje, processed_at, processed_by
-     FROM operaciones_procesadas
+    `SELECT * FROM operaciones_procesadas
      WHERE ${conditions}`,
     params
   );
 
+  const txt = (v) => (v == null ? '' : String(v));
   return rows.map((row) => ({
     cuit: row.cuit,
     numeroComprobante: row.numero_comprobante,
     processedAt: row.processed_at,
     processedBy: row.processed_by,
+    idMensaje: txt(row.id_mensaje),
+    apellidoNombre: txt(row.apellido_nombre),
+    monto: txt(row.monto),
+    operacion: txt(row.operacion),
+    fechaVencimiento: txt(row.fecha_vencimiento),
+    importeNeto: txt(row.importe_neto),
+    tna: txt(row.tna),
+    tem: txt(row.tem),
+    montoCapital: txt(row.monto_capital),
+    montoInteres: txt(row.monto_interes),
+    otros: txt(row.otros),
   }));
+}
+
+// Columnas con el detalle del alta (tem, monto_capital, monto_interes, otros), para
+// poder informar el resultado original de una fila repetida. Si la base todavía no
+// tiene esas columnas (falta el ALTER), se registra igual sin ellas: el antiduplicado
+// no puede fallar por esto.
+let conDetalleAlta = true;
+async function insertarOperacion(connection, op, now, username) {
+  const base = [
+    String(op.cuit), String(op.numeroComprobante), String(op.idMensaje),
+    String(op.cajaAhorro || ''), String(op.importeNeto || ''), String(op.fechaVencimiento || ''), String(op.tipoCircuito || ''),
+    op.pfPagado ? 1 : 0, String(op.apellidoNombre || ''), String(op.monto || ''), String(op.plazo || ''),
+    String(op.operacion || ''), String(op.tna || ''), now, username,
+  ];
+  const columnas = `cuit, numero_comprobante, id_mensaje,
+           caja_ahorro, importe_neto, fecha_vencimiento, tipo_circuito, pf_pagado,
+           apellido_nombre, monto, plazo, operacion, tna, processed_at, processed_by`;
+  if (conDetalleAlta) {
+    try {
+      await connection.query(
+        `INSERT INTO operaciones_procesadas (${columnas}, tem, monto_capital, monto_interes, otros)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE id = id`,
+        [...base, String(op.tem == null ? '' : op.tem), String(op.montoCapital == null ? '' : op.montoCapital), String(op.montoInteres == null ? '' : op.montoInteres), String(op.otros || '')]
+      );
+      return;
+    } catch (err) {
+      if (err.code !== 'ER_BAD_FIELD_ERROR') throw err;
+      conDetalleAlta = false;
+    }
+  }
+  // ON DUPLICATE KEY UPDATE como no-op (id = id): la UNIQUE KEY (cuit,
+  // numero_comprobante) evita una fila duplicada si esta misma operación ya se
+  // había registrado antes (ej. una carrera entre dos corridas).
+  await connection.query(
+    `INSERT INTO operaciones_procesadas (${columnas})
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE id = id`,
+    base
+  );
 }
 
 async function addProcessedOperations(rootDir, operations, username) {
@@ -78,32 +133,7 @@ async function addProcessedOperations(rootDir, operations, username) {
       // antes, donde simplemente se agregaba al array sin chequear si ya
       // estaba (la deduplicación real la hacía findDuplicateOperations
       // ANTES de llegar acá, bloqueando la fila).
-      await connection.query(
-        `INSERT INTO operaciones_procesadas (
-           cuit, numero_comprobante, id_mensaje,
-           caja_ahorro, importe_neto, fecha_vencimiento, tipo_circuito, pf_pagado,
-           apellido_nombre, monto, plazo, operacion, tna, processed_at, processed_by
-         )
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON DUPLICATE KEY UPDATE id = id`,
-        [
-          String(op.cuit),
-          String(op.numeroComprobante),
-          String(op.idMensaje),
-          String(op.cajaAhorro || ''),
-          String(op.importeNeto || ''),
-          String(op.fechaVencimiento || ''),
-          String(op.tipoCircuito || ''),
-          op.pfPagado ? 1 : 0,
-          String(op.apellidoNombre || ''),
-          String(op.monto || ''),
-          String(op.plazo || ''),
-          String(op.operacion || ''),
-          String(op.tna || ''),
-          now,
-          username,
-        ]
-      );
+      await insertarOperacion(connection, op, now, username);
     }
     await connection.commit();
   } catch (err) {

@@ -364,15 +364,45 @@ async function findTransferenciasRealizadas(rootDir, transferencias) {
   const params = [];
   for (const t of pares) params.push(String(t.debitoCuit), String(t.idComprobante));
 
+  // Trae la fila completa (la más reciente de cada par): con su resultado se informa
+  // la transferencia original cuando el archivo la repite.
   const rows = await db.query(
     rootDir,
-    `SELECT TRIM(debito_cuit) AS debito_cuit, TRIM(id_comprobante) AS id_comprobante, MIN(ejecutado_en) AS ejecutado_en
+    `SELECT TRIM(debito_cuit) AS debito_cuit_t, TRIM(id_comprobante) AS id_comprobante_t, ejecutado_en, id_mensaje, id_operacion,
+            credito_cuit, credito_cbu, credito_titular, debito_cuit, debito_cbu, debito_titular,
+            moneda, importe, codigo_respuesta, descripcion_respuesta, realizado, error_consulta, respuesta_json
      FROM dbn_consulta
      WHERE realizado = 's' AND (${conditions})
-     GROUP BY TRIM(debito_cuit), TRIM(id_comprobante)`,
+     ORDER BY ejecutado_en, id`,
     params
   );
-  return rows.map((row) => ({ debitoCuit: row.debito_cuit, idComprobante: row.id_comprobante, ejecutadoEn: row.ejecutado_en }));
+  const porPar = new Map();
+  for (const row of rows) porPar.set(`${row.debito_cuit_t}|${row.id_comprobante_t}`, row);
+  const txt = (v) => (v == null ? '' : String(v));
+  return [...porPar.values()].map((row) => {
+    let extra = {};
+    try {
+      const parsed = typeof row.respuesta_json === 'string' ? JSON.parse(row.respuesta_json) : row.respuesta_json;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) extra = parsed;
+    } catch (err) {
+      // respuesta_json no es JSON válido: sin el detalle de la consulta.
+    }
+    return {
+      debitoCuit: row.debito_cuit_t,
+      idComprobante: row.id_comprobante_t,
+      ejecutadoEn: row.ejecutado_en,
+      // Fila original en el formato de dbnconsulta-...csv.
+      original: {
+        ...extra,
+        idMensaje: txt(row.id_mensaje), idComprobante: txt(row.id_comprobante), idOperacion: txt(row.id_operacion),
+        creditoCuit: txt(row.credito_cuit), creditoCbu: txt(row.credito_cbu), creditoTitular: txt(row.credito_titular),
+        debitoCuit: txt(row.debito_cuit), debitoCbu: txt(row.debito_cbu), debitoTitular: txt(row.debito_titular),
+        moneda: txt(row.moneda), importe: txt(row.importe),
+        codigoRespuestaTransferencia: txt(row.codigo_respuesta), descripcionRespuestaTransferencia: txt(row.descripcion_respuesta),
+        realizado: txt(row.realizado), errorConsulta: txt(row.error_consulta),
+      },
+    };
+  });
 }
 
 // Columnas de dbn_consulta que usa la conciliación de transferencias con IBS
