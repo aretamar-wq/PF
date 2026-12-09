@@ -357,3 +357,13 @@ test('25034/25035: cada movimiento sale en la compra o venta que indica su moned
   });
   assert.deepStrictEqual(r.extras.map((x) => x.lado), ['EXTRA_VENTA', 'EXTRA_VENTA', 'EXTRA_VENTA', 'EXTRA_VENTA']);
 });
+
+test('leerArchivo: formato nuevo de BankService FX (columnas agregadas, se leen por nombre)', () => {
+  const enc = 'id,status,side,fundedBy,transferRequested,pair,currency,amount,counterCurrency,counterAmount,price,basePrice,spreadPercentage,spreadAmount,effectivePrice,bcraTransactionId,bcraApprovedAt,receiptNumber,ticketNumber,hasTicketPdf,failReason,failureCategory,createdAt,confirmedAt,expiresAt,settlementTimestamp,settlementDate,customerId,customerCUIT,customerFullName,customerTenantExternalId,customerExternalId';
+  const fila = 'fxo_prueba1,COMPLETED,BUY,TENANT,false,USD/ARS,ARS,160000,USD,100,1600,1590,0.7,1000,1600.01,BCRA123,2026-12-09T03:00:01.029Z,12345,,false,,,2026-12-09T02:59:50.798Z,2026-12-09T03:00:00.255Z,2026-12-09T03:04:50.797Z,2026-12-09T03:00:00.255Z,2026-12-09,cus_x,20999999990,CLIENTE DE PRUEBA,tenant-x,';
+  const r = bs.leerArchivo('fx.csv', `${enc}\n${fila}\n`);
+  assert.deepStrictEqual(r.rechazadas, []);
+  const [o] = r.filas;
+  assert.deepStrictEqual([o.id, o.comprobante, o.status, o.side, o.ars, o.usd, o.fechaOperacion, o.cuit, o.nombre, o.creada],
+    ['fxo_prueba1', '12345', 'COMPLETED', 'BUY', 16000000, 10000, '2026-12-09', '20999999990', 'CLIENTE DE PRUEBA', '2026-12-08 23:59:50']);
+});
