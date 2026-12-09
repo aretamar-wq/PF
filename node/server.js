@@ -29,6 +29,7 @@ const saldosCuentas = require('./lib/saldosCuentas');
 const informePendientes = require('./lib/informePendientes');
 const sybaseClient = require('./lib/sybaseClient');
 const sistemasAbiertos = require('./lib/sistemasAbiertos');
+const pfDebitosPendientes = require('./lib/pfDebitosPendientes');
 const crypto = require('crypto');
 const transfCaCc = require('./lib/transfCaCc/servicio');
 const { generarReporte: generarReporteCaCc } = require('./lib/transfCaCc/reporte');
@@ -1889,6 +1890,34 @@ const FECHA_PROCESO_QUERY =
 
 // Alta de Plazo Fijos - File: antes de procesar el archivo (ver runFlowFromCsv en
 // wwwroot/app.js). Mismo requisito de rol que /api/run.
+// Alta de Plazo Fijos - File: débitos pendientes de las Cajas de Ahorro del archivo
+// (ver lib/pfDebitosPendientes.js: se cargan en una tabla temporal de MariaDB, se
+// cruzan con las cuentas del archivo y la tabla se elimina al terminar). Mismo
+// requisito de rol que /api/run.
+async function handlePfDebitosPendientesPost(req, res, session) {
+  if (!securityStore.testRoleCanRunFlow(session.role)) {
+    writeJsonResponse(res, 403, { error: `Tu rol ('${session.role}') no tiene permiso para ejecutar flows.` });
+    return;
+  }
+  const payload = await readJsonBody(req);
+  const cuentas = Array.isArray(payload.cuentas) ? payload.cuentas.map(String) : [];
+  const parametria = await parametriaStore.getParametria(rootDir);
+  try {
+    const r = await pfDebitosPendientes.comparar({
+      rootDir,
+      querySybase: (sql) => sybaseClient.querySybase(parametria.sybase, sql),
+      cuentas,
+    });
+    securityStore.writeSecurityLog(
+      logsDir,
+      `ALTA PF: débitos pendientes consultados por '${session.username}': ${r.pendientesSybase} en Sybase, ${Object.keys(r.porCuenta).length} de ${r.cuentasArchivo} Caja(s) de Ahorro del archivo con pendientes`
+    );
+    writeJsonResponse(res, 200, r);
+  } catch (err) {
+    writeJsonResponse(res, 502, { error: `No se pudieron consultar los débitos pendientes: ${err.message}` });
+  }
+}
+
 async function handleSistemasAbiertosGet(res, session) {
   if (!securityStore.testRoleCanRunFlow(session.role)) {
     writeJsonResponse(res, 403, { error: `Tu rol ('${session.role}') no tiene permiso para ejecutar flows.` });
@@ -2199,6 +2228,7 @@ async function handleRequest(req, res) {
     if (method === 'POST' && pathname === '/api/dbn-consulta-estado') return void (await handleDbnConsultaEstadoPost(req, res, session));
     if (method === 'GET' && pathname === '/api/plazos-fijos-a-pagar') return void (await handlePlazosFijosAPagarGet(res, session));
     if (method === 'GET' && pathname === '/api/sistemas-abiertos') return void (await handleSistemasAbiertosGet(res, session));
+    if (method === 'POST' && pathname === '/api/plazos-fijos/debitos-pendientes') return void (await handlePfDebitosPendientesPost(req, res, session));
     if (method === 'GET' && pathname === '/api/transferencias-limite') return void (await handleTransferenciasLimiteGet(parsedUrl, res, session));
     if (method === 'POST' && pathname === '/api/plazos-fijos-pagados') return void (await handlePlazosFijosPagadosPost(req, res, session));
     if (method === 'GET' && pathname === '/api/parametria') return void (await handleParametriaGet(res, session));
