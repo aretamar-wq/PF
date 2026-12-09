@@ -364,6 +364,34 @@ test('leerArchivo: formato nuevo de BankService FX (columnas agregadas, se leen 
   const r = bs.leerArchivo('fx.csv', `${enc}\n${fila}\n`);
   assert.deepStrictEqual(r.rechazadas, []);
   const [o] = r.filas;
-  assert.deepStrictEqual([o.id, o.comprobante, o.status, o.side, o.ars, o.usd, o.fechaOperacion, o.cuit, o.nombre, o.creada],
-    ['fxo_prueba1', '12345', 'COMPLETED', 'BUY', 16000000, 10000, '2026-12-09', '20999999990', 'CLIENTE DE PRUEBA', '2026-12-08 23:59:50']);
+  assert.deepStrictEqual([o.id, o.comprobante, o.status, o.side, o.ars, o.usd, o.fechaOperacion, o.cuit, o.nombre, o.creada, o.fondeo],
+    ['fxo_prueba1', '12345', 'COMPLETED', 'BUY', 16000000, 10000, '2026-12-09', '20999999990', 'CLIENTE DE PRUEBA', '2026-12-08 23:59:50', 'TENANT']);
+});
+
+test('fundedBy: TENANT se concilia contra 25001-25012 y BANK contra 25034/25035', () => {
+  const r = conciliar({
+    movimientos: [
+      ...movsDe('10', 'BUY', 1600000, 1000), // para el corte de IBS
+      extra('61', '25034', '0', 1600000), extra('61', '25035', '2', 1000), // BANK con sus 25034/25035: OK
+      ...movsDe('62', 'BUY', 1600000, 1000), // BANK con movimientos 25001-25006
+      extra('63', '25034', '0', 1600000), extra('63', '25035', '2', 1000), // TENANT con 25034/25035
+    ],
+    pendientes: [],
+    ordenes: [o('10', { fundedBy: 'TENANT' }), o('60', { fundedBy: 'TENANT' }), o('61', { fundedBy: 'BANK' }), o('62', { fundedBy: 'BANK' }), o('63', { fundedBy: 'TENANT' })]
+      .map((x) => ({ ...x, fecha: x.comprobante === '10' ? '2026-11-04' : '2026-10-01' })),
+    config,
+  });
+  const clase = Object.fromEntries(r.ordenes.map((x) => [x.comprobante, [x.clase, x.extraEstado || '']]));
+  // TENANT sin movimientos: queda en compra/venta (sin registro), ya no pasa a 25034/25035.
+  assert.deepStrictEqual(clase['60'], ['sinRegistro', '']);
+  assert.deepStrictEqual(clase['61'], ['extra', 'ok']);
+  assert.deepStrictEqual(clase['62'], ['extra', 'sinRegistro']);
+  assert.deepStrictEqual(clase['63'][0], 'sinRegistro');
+  const tipos = (comp) => r.excepciones.filter((e) => e.comprobante === comp).map((e) => e.tipo);
+  assert.ok(tipos('62').includes(TIPOS.FONDEO_BANK_CON_MOV));
+  assert.ok(tipos('63').includes(TIPOS.EXTRA_DOBLE));
+  assert.match(r.excepciones.find((e) => e.tipo === TIPOS.EXTRA_DOBLE).detalle, /fundedBy TENANT/);
+  // Los 25001-25006 de la 62 (BANK) no suman en compra: se cuentan aparte y ponen el semáforo en rojo.
+  const ic = calculo.indicadores({ ...r, lados: config.lados }, null, config.lados[0]);
+  assert.deepStrictEqual([ic.ibs['25001'].n, ic.deBank.comprobantes, calculo.estados(ic, config.lados[0]).deBank], [1, 1, 'err']);
 });

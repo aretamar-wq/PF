@@ -3,7 +3,7 @@
 // Cálculos de la "Conciliación FX" sobre los datos clasificados por el servidor
 // (node/lib/fx/conciliar.js). Corre en el navegador y en Node. Importes en centavos.
 (function (raiz) {
-  const ROJAS = ['Débito/crédito 25034/25035 sin operación en BankService', 'Falta el débito 25034 o el crédito 25035', 'Importe de 25034/25035 distinto a la orden', 'Moneda de 25034/25035 distinta a la orden', 'Más de un 25034 o 25035', '25034/25035 fuera de la Caja de Ahorro', 'Orden con movimientos de compra/venta y 25034/25035', 'Faltan movimientos en IBS', 'Movimiento duplicado', 'Importe distinto', 'Cuenta distinta', 'COMPLETED sin registro en IBS', 'Movimiento de otro tipo de operación', 'Operación FAILED con movimientos en IBS', 'Operación en revisión manual con movimientos en IBS', 'Movimiento sin operación en BankService', 'Pendiente sin operación COMPLETED'];
+  const ROJAS = ['Débito/crédito 25034/25035 sin operación en BankService', 'Falta el débito 25034 o el crédito 25035', 'Importe de 25034/25035 distinto a la orden', 'Moneda de 25034/25035 distinta a la orden', 'Más de un 25034 o 25035', '25034/25035 fuera de la Caja de Ahorro', 'Orden con movimientos de compra/venta y 25034/25035', 'Orden BANK con movimientos 25001-25012', 'Faltan movimientos en IBS', 'Movimiento duplicado', 'Importe distinto', 'Cuenta distinta', 'COMPLETED sin registro en IBS', 'Movimiento de otro tipo de operación', 'Operación FAILED con movimientos en IBS', 'Operación en revisión manual con movimientos en IBS', 'Movimiento sin operación en BankService', 'Pendiente sin operación COMPLETED'];
   const AMARILLAS = ['Débito pendiente', 'Débito pendiente con saldo', 'Débito pendiente sin saldo', 'Por contabilizar', 'Operación en revisión manual'];
 
   // Indicadores de un lado (BUY / SELL) para el día (fecha de la orden en BankService).
@@ -53,7 +53,13 @@
     let posteriores = 0;
     // Movimientos de IBS cuyo comprobante no figura en BankService FX: diferencia.
     const sinOrden = { comprobantes: new Set(), n: 0, ARS: 0, USD: 0 };
+    // Movimientos de órdenes fondeadas por el banco (BANK, van a 25034/25035).
+    const deBank = { comprobantes: new Set(), n: 0 };
     for (const m of datos.movimientos) {
+      if (m.lado === lado && m.deOrdenBank && ok(m.fechaFiltro || m.fecha)) {
+        deBank.comprobantes.add(m.comprobante);
+        deBank.n++;
+      }
       if (m.lado === lado && !m.conOperacion && ok(m.fechaFiltro || m.fecha)) {
         sinOrden.comprobantes.add(m.comprobante);
         sinOrden.n++;
@@ -82,7 +88,7 @@
       pendDia[mon].n++;
       pendDia[mon].importe += p.importe;
     }
-    return { lado, bs, ibs, esperado, colores, pendientes, pendDia, manuales, posteriores, sinOrden: { ...sinOrden, comprobantes: sinOrden.comprobantes.size }, excepciones };
+    return { lado, bs, ibs, esperado, colores, pendientes, pendDia, manuales, posteriores, sinOrden: { ...sinOrden, comprobantes: sinOrden.comprobantes.size }, deBank: { n: deBank.n, comprobantes: deBank.comprobantes.size }, excepciones };
   }
 
   const peor = (...cs) => (cs.includes('err') ? 'err' : cs.includes('warn') ? 'warn' : cs.every((c) => c === 'ok') ? 'ok' : '');
@@ -98,6 +104,7 @@
       faltantes: dif ? 'err' : bs.porContabilizar ? 'warn' : 'ok',
       noCompletadas: bs.noCompletadasEnIbs ? 'err' : 'ok',
       sinOrden: ind.sinOrden.comprobantes ? 'err' : 'ok',
+      deBank: ind.deBank && ind.deBank.comprobantes ? 'err' : 'ok',
     };
   }
 
@@ -114,6 +121,7 @@
     if (e.faltantes === 'err') rojos.push(`${bs.incompletas + bs.sinRegistro} orden(es) con movimientos faltantes`);
     else if (e.faltantes === 'warn') amarillos.push(`${bs.porContabilizar} orden(es) por contabilizar`);
     if (e.sinOrden === 'err') rojos.push(`${ind.sinOrden.comprobantes} comprobante(s) de IBS que no figuran en BankService FX`);
+    if (e.deBank === 'err') rojos.push(`${ind.deBank.comprobantes} orden(es) BANK con movimientos 25001-25012`);
     if (e.noCompletadas === 'err') rojos.push(`${bs.noCompletadasEnIbs} orden(es) FAILED o en revisión con movimientos en IBS`);
     if (e.conPendiente === 'warn') amarillos.push(`${bs.pendientes} orden(es) con débito pendiente`);
     const color = rojos.length ? 'rojo' : amarillos.length ? 'amarillo' : 'verde';

@@ -32,7 +32,7 @@
   // --- Carga de BankService FX ------------------------------------------------------
   // El archivo trae datos del cliente que la conciliación no usa: se mandan al servidor
   // solo las columnas necesarias, con el CUIT y el nombre (además pesa ~5 veces menos).
-  const COLUMNAS_FX = ['id', 'status', 'side', 'currency', 'amount', 'counterCurrency', 'counterAmount', 'price', 'receiptNumber', 'ticketNumber', 'failReason', 'failureCategory', 'createdAt', 'confirmedAt', 'settlementDate', 'customerCUIT', 'customerFullName'];
+  const COLUMNAS_FX = ['id', 'status', 'side', 'currency', 'amount', 'counterCurrency', 'counterAmount', 'price', 'receiptNumber', 'ticketNumber', 'failReason', 'failureCategory', 'createdAt', 'confirmedAt', 'settlementDate', 'customerCUIT', 'customerFullName', 'fundedBy'];
   function parseCsv(texto) {
     const filas = [];
     let fila = [];
@@ -61,7 +61,7 @@
     const filas = parseCsv(texto.replace(/^\uFEFF/, ''));
     const enc = (filas[0] || []).map((h) => h.trim());
     const idx = COLUMNAS_FX.map((c) => enc.indexOf(c));
-    if (idx.some((i, k) => i < 0 && COLUMNAS_FX[k] !== 'customerFullName')) return texto; // el servidor informa las columnas que faltan
+    if (idx.some((i, k) => i < 0 && !['customerFullName', 'fundedBy'].includes(COLUMNAS_FX[k]))) return texto; // el servidor informa las columnas que faltan
     const celda = (v) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
     return filas.filter((f) => f.some((v) => v.trim() !== ''))
       .map((f, n) => (n === 0 ? COLUMNAS_FX : idx.map((i) => (f[i] == null ? '' : f[i]))).map(celda).join(','))
@@ -203,6 +203,7 @@
       tile('FAILED o en revisión con movimientos en IBS', fmtNum(bs.noCompletadasEnIbs), `de ${fmtNum(bs.failed + bs.revision)} no COMPLETED`, est.noCompletadas) +
       tile('Movimientos de IBS sin orden en BankService', fmtNum(ind.sinOrden.comprobantes), `${fmtNum(ind.sinOrden.n)} movimiento(s) · ${dinero('ARS', ind.sinOrden.ARS)} · ${dinero('USD', ind.sinOrden.USD)}`, est.sinOrden, 'Comprobantes de IBS que no figuran en la base de BankService FX (MariaDB), buscados en todas las fechas') +
       tile('Movimientos manuales', fmtNum(ind.manuales), 'de usuarios que no son de proceso, sin orden en BankService') +
+      (ind.deBank && ind.deBank.comprobantes ? tile('Órdenes BANK con movimientos 25001-25012', fmtNum(ind.deBank.comprobantes), `${fmtNum(ind.deBank.n)} movimiento(s): se concilian contra 25034/25035`, est.deBank) : '') +
       `</div>` +
       (ind.posteriores ? `<p class="tcc-suave">Incluye ${fmtNum(ind.posteriores)} movimiento(s) imputados en fechas posteriores, sumados en el día de su orden.</p>` : '');
   }
@@ -225,7 +226,7 @@
     const tc = bs.usd ? Math.round((bs.ars / bs.usd) * 100) : 0;
     return `<h3><span class="tcc-semaforo ${s.color}" role="img" title="${esc(tit)}" aria-label="${esc(tit)}"></span>${esc(def.titulo)}</h3>` +
       `<div class="tcc-grilla">` +
-      tile('Órdenes COMPLETED en BankService', fmtNum(bs.completadas), 'sin movimientos en IBS - FX Compra/Venta de USD') +
+      tile('Órdenes COMPLETED en BankService', fmtNum(bs.completadas), 'fundedBy BANK (las cargadas sin fundedBy: sin 25001-25012)') +
       tile('Importe en pesos', dinero('ARS', bs.ars), `${fmtNum(bs.completadas)} COMPLETED`) +
       tile('Importe en USD', dinero('USD', bs.usd), `${fmtNum(bs.completadas)} COMPLETED`) +
       tile('Tipo de cambio promedio', bs.usd ? dinero('ARS', tc) : '—', 'pesos / USD de las órdenes COMPLETED') +
