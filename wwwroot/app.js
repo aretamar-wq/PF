@@ -3,11 +3,6 @@ const state = {
   flows: [],
   selectedFlow: null,
   lastLog: [],
-  pfDetailRows: [],
-  debinDetailRows: [],
-  debinConsultaRows: [],
-  errorRows: [],
-  successfulOperations: [],
   pagoPlazoFijosRows: [],
   pagoPlazoFijosFechaProcesoISO: null,
   token: sessionStorage.getItem('pf_token') || null,
@@ -214,11 +209,6 @@ function selectFlow(name) {
   document.getElementById('csvProgress').textContent = '';
   hideCsvSummary();
   hideSqlResult();
-  state.pfDetailRows = [];
-  state.debinDetailRows = [];
-  state.debinConsultaRows = [];
-  state.errorRows = [];
-  state.successfulOperations = [];
   state.pagoPlazoFijosRows = [];
   state.pagoPlazoFijosFechaProcesoISO = null;
   document.getElementById('pagoPlazoFijosProgress').textContent = '';
@@ -249,6 +239,8 @@ function selectFlow(name) {
     const columnList = inputs.map((i) => i.label || i.variableName).join(', ');
     document.getElementById('csvColumnsHint').textContent =
       `La primera línea del CSV es el encabezado (se ignora). Orden de columnas: ${columnList}.`;
+    // Si hay una corrida de este flow en curso en el servidor, se muestra su avance.
+    retomarCorridas(state.selectedFlow.name);
   } else {
     form.style.display = '';
     csvSection.style.display = 'none';
@@ -365,10 +357,6 @@ function formatDurationShort(ms) {
   return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
 }
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 function hideCsvSummary(targetId = 'csvSummary') {
   const summaryEl = document.getElementById(targetId);
   summaryEl.style.display = 'none';
@@ -458,23 +446,6 @@ function generateIdMensaje() {
   return `PFC${stamp}`;
 }
 
-// Acoplado a este flow puntual: no tiene ningún step SQL propio (a
-// diferencia de la primera versión) — la búsqueda de cuentas se hace UNA
-// sola vez para todo el archivo, antes del loop de filas (ver
-// fetchAccountsByCuit / runFlowFromCsv), en vez de una consulta por fila.
-function isPlazoFijoCocosFilesSqlFlow(flow) {
-  return !!flow && flow.name === 'Alta de Plazo Fijos - File';
-}
-
-// Banco/Sucursal (crédito y débito) y mismoTitular no vienen como columna del
-// CSV: se calculan acá a partir del CBU y el CUIT de cada fila (el motor de
-// templates solo hace reemplazo de {{var}}, no puede recortar strings ni
-// comparar valores) y se inyectan como inputs extra antes de correr la fila —
-// ver runFlowFromCsv.
-function isTransferenciaDebinFilesFlow(flow) {
-  return !!flow && flow.name === 'Transferencia DEBIN - File';
-}
-
 // No es un flow CSV ni manual: no tiene inputs para llenar a mano ni un
 // archivo para subir. Las filas a procesar (una por plazo fijo a pagar)
 // salen de una consulta al servidor (GET /api/plazos-fijos-a-pagar, ver
@@ -484,60 +455,16 @@ function isPagoPlazoFijosFlow(flow) {
   return !!flow && flow.name === 'Pago de Plazo Fijos';
 }
 
-// Cuando la columna Circuito de una fila viene en 1, no se ejecutan los
-// steps de débito en Cuenta Corriente ni crédito en Caja de Ahorro: se corre
-// este flow oculto, que tiene solo el step "3. Alta de Plazo Fijo" (mismo
-// body). Las cuentas (cuecodSistema5/cuecodSistema4) igual se resuelven para
-// TODAS las filas antes del loop, vía fetchAccountsByCuit — no depende de
-// Circuito.
-const PLAZO_FIJO_SOLO_ALTA_FLOW_NAME = 'Alta de Plazo Fijo (solo)';
-
-// Al terminar de procesar todas las filas de "Transferencia DEBIN - File",
-// se consulta el estado de cada transferencia que sí se hizo (GET
-// /api/debin/cuenta/consultar/{id}) — la respuesta de la transferencia en
-// sí solo trae el resultado de la evaluación inicial, no necesariamente el
-// estado final de acreditación. Se corre DESPUÉS de todo el archivo (no
-// intercalado fila por fila) porque así lo pidieron: primero todas las
-// transferencias, después todas las consultas.
+// Flow de consulta de estado de una transferencia DEBIN (lo usa "Consultar estados"
+// de la conciliación; en las corridas de archivo lo corre el servidor).
 const DEBIN_CONSULTAR_FLOW_NAME = 'Consulta DEBIN (solo)';
-
-// Espera antes de arrancar las consultas (ver runFlowFromCsv) — le da tiempo
-// a Nova-Link a terminar de resolver el DEBIN antes de preguntar por su
-// estado.
-const DEBIN_CONSULTA_DELAY_SECONDS = 30;
-// Estados de la consulta DEBIN (grilla de Nova-Link): 2000 (iniciado) y 0500
-// (en curso) son intermedios y se reconsultan; 0600 (acreditado) acepta; todos
-// los demás códigos son finales con error y la transferencia se rechaza.
-const DEBIN_CONSULTA_REINTENTO_SECONDS = 20;
-const DEBIN_CONSULTA_MAX_INTENTOS = 6;
-const DEBIN_ESTADOS_INTERMEDIOS = ['2000', '0500'];
-const DEBIN_ESTADO_ACREDITADO = '0600';
-
-// La consulta devuelve el estado como texto en "codigo" (INICIADO, EN CURSO,
-// ACREDITADO, ERROR DATOS, ...) y en "descripcion" el detalle; la grilla también
-// los identifica con un id numérico (2000, 0500, 0600, ...). Se aceptan ambos.
-const DEBIN_ESTADOS_INTERMEDIOS_TEXTO = ['INICIADO', 'EN CURSO'];
-function clasificarEstadoDebin(codigo, descripcion) {
-  const texto = (v) => String(v == null ? '' : v).trim().toUpperCase();
-  const cod = texto(codigo);
-  const desc = texto(descripcion);
-  const numero = [cod, desc].map((v) => v.replace(/\D/g, '')).find((d) => /^\d{3,4}$/.test(d));
-  if (numero) {
-    const normalizado = numero.padStart(4, '0');
-    if (DEBIN_ESTADOS_INTERMEDIOS.includes(normalizado)) return 'intermedio';
-    return normalizado === DEBIN_ESTADO_ACREDITADO ? 'aceptar' : 'rechazar';
-  }
-  if (!cod) return 'sin-estado';
-  if (DEBIN_ESTADOS_INTERMEDIOS_TEXTO.includes(cod)) return 'intermedio';
-  return cod === 'ACREDITADO' ? 'aceptar' : 'rechazar';
-}
 
 // Todas las columnas de dbnconsulta-...csv que salen de la respuesta de
 // "Consulta DEBIN (solo)" (todo lo que trae params.response, sin recortar
 // nada — se pidió explícitamente el detalle completo, no un resumen) más
 // las 3 de identificación (idMensaje/idComprobante/idOperacion, agregadas
 // aparte) y errorConsulta. Usado tanto para inicializar la fila en blanco
-// como para el encabezado del CSV (ver saveOutputFiles) — un solo lugar
+// como para el encabezado del CSV — un solo lugar
 // donde agregar una columna si Nova-Link suma un campo nuevo al futuro.
 const DEBIN_CONSULTA_COLUMNS = [
   'numError', 'titulo', 'mensaje', 'debugSrc', 'debugDesc', 'responseId',
@@ -643,183 +570,6 @@ function extractDebinConsultaFields(parsed) {
     loteId: debinVal(operacion.loteId),
     fechaNegocio: debinVal(operacion.fechaNegocio),
   };
-}
-
-// Manda al servidor las (cuit, numeroComprobante) de TODAS las filas del
-// archivo en una sola consulta (evita duplicar una operación bancaria real
-// por subir el mismo archivo dos veces, o por repetir un comprobante en
-// otro archivo distinto). Devuelve un Set con "cuit|numeroComprobante" de
-// las que ya se habían procesado antes, para bloquear esas filas puntuales
-// sin llegar a llamar a ningún endpoint del banco.
-async function checkDuplicateOperations(rows) {
-  const operations = rows.map((row) => ({
-    cuit: (row[0] || '').trim(),
-    numeroComprobante: (row[4] || '').trim(),
-  }));
-
-  const res = await apiFetch('/api/check-operations', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ operations }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || 'Error desconocido.');
-  }
-
-  return new Set((data.duplicates || []).map((d) => `${d.cuit}|${d.numeroComprobante}`));
-}
-
-// Mismo criterio para "Transferencia DEBIN - File": clave debitoCuit|idComprobante
-// (columnas 4 y 7 del archivo), contra las transferencias ya realizadas en dbn_consulta.
-async function checkDuplicateTransferencias(rows) {
-  const transferencias = rows.map((row) => ({
-    debitoCuit: (row[3] || '').trim(),
-    idComprobante: (row[6] || '').trim(),
-  }));
-
-  const res = await apiFetch('/api/check-transferencias', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ transferencias }),
-  });
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || 'Error desconocido.');
-  }
-
-  return new Set((data.duplicates || []).map((d) => `${d.debitoCuit}|${d.idComprobante}`));
-}
-
-// Registra en dbn_consulta una transferencia apenas se hace o se rechaza, sin
-// esperar al final del archivo: si el proceso se corta, igual queda para el
-// antiduplicado, el límite diario y la conciliación. El guardado final de
-// dbnconsulta-...csv actualiza la misma fila (por idMensaje). Una falla acá
-// no corta el archivo: el guardado final la vuelve a registrar.
-async function registrarDbnConsultaRow(consultaRow) {
-  try {
-    await apiFetch('/api/dbn-consulta-rows', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ rows: [consultaRow] }),
-    });
-  } catch (err) {
-    // Ver comentario de la función.
-  }
-}
-
-// Junta los CUIT únicos de todas las filas (primera columna) y hace UNA
-// sola consulta a Sybase para todos (reusando el flow "Recupera cuentas
-// (SQL)", que ya soporta una lista de nrodoc separados por coma), en vez
-// de una consulta por fila. Devuelve un Map cuit -> { cuecodSistema5,
-// cuecodSistema4 } (cuecodSistema4 es 'null' en texto, no ausente, para
-// que el step "Alta de Plazo Fijo" lo trate igual que un valor no
-// encontrado vía omitIfNull). Un cuit sin ninguna cuenta simplemente no
-// aparece en el Map.
-async function fetchAccountsByCuit(rows, runLogFileName) {
-  const cuits = new Set();
-  for (const row of rows) {
-    const cuit = (row[0] || '').trim();
-    if (!cuit) continue;
-    if (!/^\d+$/.test(cuit)) {
-      throw new Error(`El CUIT "${cuit}" tiene caracteres no numéricos — no se puede armar la consulta a Sybase.`);
-    }
-    cuits.add(cuit);
-  }
-
-  const accountsByCuit = new Map();
-  if (cuits.size === 0) return accountsByCuit;
-
-  const entries = await runFlowByName('Recupera cuentas (SQL)', { nrodoc: Array.from(cuits).join(',') }, runLogFileName);
-  const lastEntry = entries[entries.length - 1];
-  if (!lastEntry || lastEntry.status !== 'Success' || !lastEntry.responseSummary) {
-    throw new Error('No se pudo buscar las cuentas en Sybase para los CUIT del archivo: ' + (lastEntry ? lastEntry.errorMessage : 'sin respuesta'));
-  }
-
-  const parsed = JSON.parse(lastEntry.responseSummary);
-  const sqlRows = Array.isArray(parsed.rows) ? parsed.rows : [];
-  for (const sqlRow of sqlRows) {
-    const cuit = String(sqlRow.nrodoc);
-    if (!accountsByCuit.has(cuit)) accountsByCuit.set(cuit, {});
-    const entry = accountsByCuit.get(cuit);
-    // Comparar como string, no como number: el backend PowerShell (ODBC)
-    // devuelve sistcod como número real de .NET (columna INT sin castear en
-    // la query), pero el backend Node.js (parsea texto de isql, sin tipos)
-    // siempre lo devuelve como string — "5" === 5 da false y ninguna fila
-    // matchea nunca, aunque Sybase sí haya encontrado la cuenta.
-    const sistcod = String(sqlRow.sistcod);
-    if (sistcod === '5') entry.cuecodSistema5 = sqlRow.cuecod == null ? '' : String(sqlRow.cuecod);
-    else if (sistcod === '4') entry.cuecodSistema4 = sqlRow.cuecod == null ? '' : String(sqlRow.cuecod);
-  }
-  return accountsByCuit;
-}
-
-// Mismo criterio que normalizeMonedaCodigo en node/lib/debinOutputStore.js:
-// la columna Moneda del CSV no trae "ARS"/"USD", trae el código numérico
-// que espera Nova-Link (ISO 4217 — "032"/"32" = ARS, "840" = USD, ver
-// defaultValue de "moneda" en Flows/transferencia-debin.json). Los límites
-// de Parametría están en ARS/USD, así que hay que traducir el código antes
-// de comparar — si no, "32" nunca matchea la clave "ARS" y el límite queda
-// sin aplicarse.
-function normalizeMonedaCodigoLocal(raw) {
-  const value = String(raw || '').trim();
-  const numeric = value.replace(/^0+(?=\d)/, '');
-  if (numeric === '32') return 'ARS';
-  if (numeric === '840') return 'USD';
-  return value.toUpperCase();
-}
-
-// Mismo criterio que transferidoHoyKey en node/lib/debinOutputStore.js: un
-// acumulado independiente por CUIT, moneda Y destinatario (ARS/USD y
-// mismo-CUIT/terceros no se mezclan entre sí, ver Parametría > "Límite
-// diario de transferencias"). moneda pasa por normalizeMonedaCodigoLocal
-// (código numérico -> ARS/USD) antes de armar la clave. destinatario es
-// literalmente 'mismo' o 'terceros'.
-function transferidoHoyKeyLocal(cuit, moneda, destinatario) {
-  return `${cuit}|${normalizeMonedaCodigoLocal(moneda)}|${destinatario}`;
-}
-
-// Junta los CUIT origen únicos de todas las filas (columna 4, debitoCuit) y
-// hace UNA sola consulta al servidor (GET /api/transferencias-limite, ver
-// handleTransferenciasLimiteGet en server.js) para traer, por moneda y
-// destinatario (ARS/USD × mismo/terceros), el límite diario configurado en
-// Parametría y cuánto transfirió cada CUIT hoy — en vez de una consulta por
-// fila. limites.ARS.mismo/.terceros (e ídem USD) quedan en null si no hay
-// límite configurado para esa combinación.
-async function fetchTransferenciasLimite(rows) {
-  const cuits = new Set();
-  for (const row of rows) {
-    const debitoCuit = (row[3] || '').trim();
-    if (debitoCuit) cuits.add(debitoCuit);
-  }
-  const limitesVacios = { ARS: { mismo: null, terceros: null }, USD: { mismo: null, terceros: null } };
-  if (cuits.size === 0) return { limites: limitesVacios, acumulado: new Map() };
-
-  const res = await apiFetch('/api/transferencias-limite?cuits=' + encodeURIComponent(Array.from(cuits).join(',')));
-  const data = await res.json();
-  if (!res.ok) {
-    throw new Error(data.error || 'No se pudo consultar el límite diario de transferencias.');
-  }
-
-  function limiteNum(v) {
-    return v == null ? null : Number(v);
-  }
-  const limitesData = data.limites || {};
-  const limites = {
-    ARS: { mismo: limiteNum((limitesData.ARS || {}).mismo), terceros: limiteNum((limitesData.ARS || {}).terceros) },
-    USD: { mismo: limiteNum((limitesData.USD || {}).mismo), terceros: limiteNum((limitesData.USD || {}).terceros) },
-  };
-  const acumulado = new Map();
-  for (const cuit of cuits) {
-    const porCuit = (data.acumulado || {})[cuit] || {};
-    for (const moneda of ['ARS', 'USD']) {
-      const porMoneda = porCuit[moneda] || {};
-      for (const destinatario of ['mismo', 'terceros']) {
-        acumulado.set(transferidoHoyKeyLocal(cuit, moneda, destinatario), Number(porMoneda[destinatario]) || 0);
-      }
-    }
-  }
-  return { limites, acumulado };
 }
 
 function hideSqlResult() {
@@ -1004,6 +754,11 @@ async function runFlow() {
   }
 }
 
+// Flows CSV ("Alta de Plazo Fijos - File" y "Transferencia DEBIN - File"): el
+// archivo se sube al servidor, que lo procesa en segundo plano (POST /api/corridas,
+// ver node/lib/corridaCsv.js). La pantalla solo muestra el avance consultando
+// GET /api/corridas?id=...: si se refresca o se cierra, la corrida sigue en el
+// servidor y al volver se retoma el seguimiento (ver retomarCorridas).
 async function runFlowFromCsv() {
   const flow = state.selectedFlow;
   const csvFileInput = document.getElementById('csvFileInput');
@@ -1016,952 +771,125 @@ async function runFlowFromCsv() {
   document.getElementById('logBody').innerHTML = '';
   hideCsvSummary();
   state.lastLog = [];
-  state.pfDetailRows = [];
-  state.debinDetailRows = [];
-  state.debinConsultaRows = [];
-  state.errorRows = [];
-  state.successfulOperations = [];
-
-  // stepCounts[i] cuenta, para el paso flow.steps[i], cuántas filas lo
-  // completaron con éxito ('ok'), cuántas no ('error') — ya sea porque ese
-  // paso falló, porque no llegó a ejecutarse (un paso anterior de la misma
-  // fila falló), o porque la fila entera no se pudo correr (columnas de
-  // más/menos, o un error de red/servidor antes de tener respuesta) — y
-  // cuántas se saltearon a propósito ('skipped', fila con Circuito = 1: no
-  // se ejecutan los steps de débito/crédito, solo el alta de Plazo Fijo).
-  const stepCounts = flow.steps.map(() => ({ ok: 0, error: 0, skipped: 0, errorTypes: {} }));
-  // Cuenta, por fila, si se dispararon contra-asientos (onFailureSteps del
-  // último step que falló, ver flowEngine.js) y si todos ellos terminaron en
-  // 'Success' ('ok') o no ('error', aunque haya sido solo uno de los dos:
-  // los libros quedan sin cuadrar igual). Una fila sin contra-asientos
-  // (alta de PF exitosa, o un error anterior sin llegar a esa etapa) no
-  // suma a ninguno de los dos.
-  const contraasientoCounts = { ok: 0, error: 0 };
-
-  // Fuera del try: si la corrida se corta con un error, el catch igual guarda los
-  // archivos de salida con las filas procesadas hasta ahí (ver más abajo).
-  let batchLogFileName = null;
-  // Cuántas filas de pfDetailRows/errorRows ya se mandaron a files/ durante la corrida
-  // (ver flushOutputIncremental).
-  const enviadas = { ok: 0, error: 0 };
+  progressEl.textContent = 'Subiendo el archivo al servidor...';
 
   try {
-    const text = await readFileAsText(file);
-    const parsedRows = parseCsvText(text);
-    // La primera línea del archivo es encabezado (nombres de columna), no
-    // una fila de datos — se descarta antes de procesar nada. Vale para
-    // cualquier flow CSV: los archivos de entrada ahora vienen todos con
-    // esa cabecera.
-    const rows = parsedRows.slice(1);
-
-    if (rows.length === 0) {
-      alert('El archivo CSV no tiene ninguna fila con datos (además del encabezado).');
+    const csvText = await readFileAsText(file);
+    const profileSelect = document.getElementById('profileSelect');
+    const res = await apiFetch('/api/corridas', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ flowName: flow.name, profileName: profileSelect ? profileSelect.value : '', fileName: file.name, csvText }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      progressEl.textContent = data.error || 'No se pudo iniciar la corrida.';
+      alert(progressEl.textContent);
+      if (data.corrida) seguirCorrida(data.corrida.id);
+      else runBtn.disabled = false;
       return;
     }
-
-    // Alta de Plazo Fijos - File: antes de nada, los sistemas 3 (Cuenta Corriente),
-    // 4 (Plazo Fijo) y 5 (Caja de Ahorro) tienen que estar abiertos en Sybase
-    // (tgl_fechaproceso, estado 10, misma fecha de proceso). Si no, no se procesa
-    // ninguna fila ni se genera ningún archivo de salida: solo se avisa en pantalla.
-    if (isPlazoFijoCocosFilesSqlFlow(flow)) {
-      progressEl.textContent = 'Verificando que los sistemas estén abiertos en Sybase...';
-      let estadoSistemas;
-      try {
-        const res = await apiFetch('/api/sistemas-abiertos');
-        estadoSistemas = await res.json();
-        if (!res.ok) throw new Error(estadoSistemas.error || 'error desconocido.');
-      } catch (err) {
-        progressEl.textContent = `No se procesó el archivo: no se pudo verificar que los sistemas estén abiertos en Sybase (${err.message})`;
-        alert(progressEl.textContent);
-        return;
-      }
-      if (!estadoSistemas.abiertos) {
-        progressEl.textContent = `No se procesó el archivo. ${estadoSistemas.motivo} No se ejecutó ninguna operación ni se generó ningún archivo de salida.`;
-        alert(progressEl.textContent);
-        return;
-      }
-    }
-
-    // Antes de tocar nada: chequear qué (cuit, numeroComprobante) del archivo
-    // ya se procesaron con éxito antes — evita duplicar una operación
-    // bancaria real por subir el mismo archivo dos veces (o repetir un
-    // comprobante en otro archivo). Si esto falla, se aborta el archivo
-    // entero (fail-safe: no seguir de largo sin haber podido chequear).
-    let duplicateOps = new Set();
-    if (isPlazoFijoCocosFilesSqlFlow(flow) || isTransferenciaDebinFilesFlow(flow)) {
-      progressEl.textContent = 'Verificando operaciones ya procesadas...';
-      try {
-        duplicateOps = isPlazoFijoCocosFilesSqlFlow(flow)
-          ? await checkDuplicateOperations(rows)
-          : await checkDuplicateTransferencias(rows);
-      } catch (err) {
-        alert('No se pudo verificar operaciones duplicadas, se aborta el archivo por seguridad: ' + err.message);
-        return;
-      }
-    }
-
-    // Nombre de log compartido por TODA la corrida de este archivo — incluida
-    // "Recupera cuentas (SQL)" de más abajo (para "Alta de Plazo Fijos -
-    // File") y "Consulta DEBIN (solo)" de más abajo (para "Transferencia
-    // DEBIN - File"), que si no quedarían en su propio log separado en vez
-    // de en el mismo log que el resto de la corrida — un solo archivo con
-    // todo lo que pasó, en vez de dos para revisar por separado. Se genera
-    // client-side (mismo formato que generateRunId en
-    // node/lib/flowEngine.js) porque hace falta ANTES de la primera llamada a
-    // /api/run — el servidor lo valida y lo reusa tal cual en vez de generar
-    // uno nuevo (ver runFlowByName/runOnce).
-    batchLogFileName = `http/${generateFallbackStamp()}-${flowLogNameFallback(flow)}.log`;
-
-    // Para "Alta de Plazo Fijos - File": UNA sola consulta a Sybase con
-    // todos los CUIT del archivo, antes de procesar ninguna fila — en vez
-    // de una consulta por fila (o por CUIT repetido). Si esto falla, se
-    // aborta todo el archivo: sin las cuentas no se puede procesar ninguna
-    // fila de forma segura.
-    let accountsByCuit = null;
-    if (isPlazoFijoCocosFilesSqlFlow(flow)) {
-      progressEl.textContent = 'Buscando cuentas en Sybase para todos los CUIT del archivo...';
-      try {
-        accountsByCuit = await fetchAccountsByCuit(rows, batchLogFileName);
-      } catch (err) {
-        alert('Error buscando las cuentas en Sybase: ' + err.message);
-        return;
-      }
-    }
-
-    // Para "Alta de Plazo Fijos - File": débitos pendientes de las Cajas de Ahorro del
-    // archivo (una sola consulta a Sybase, cargada y cruzada en una tabla temporal de
-    // MariaDB que se elimina al terminar, ver lib/pfDebitosPendientes.js). Una fila
-    // cuya Caja de Ahorro tiene débitos pendientes no se procesa (circuito 0 y 1). Si
-    // la consulta falla, no se procesa el archivo.
-    let pendientesPorCuenta = {};
-    if (isPlazoFijoCocosFilesSqlFlow(flow)) {
-      progressEl.textContent = 'Buscando débitos pendientes de las Cajas de Ahorro del archivo...';
-      const cuentasCa = [...new Set([...accountsByCuit.values()].map((a) => a.cuecodSistema5).filter(Boolean))];
-      try {
-        const res = await apiFetch('/api/plazos-fijos/debitos-pendientes', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ cuentas: cuentasCa }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'error desconocido.');
-        pendientesPorCuenta = data.porCuenta || {};
-      } catch (err) {
-        progressEl.textContent = `No se procesó el archivo: ${err.message}`;
-        alert(progressEl.textContent);
-        return;
-      }
-    }
-
-    // Para "Transferencia DEBIN - File": límite diario configurable por
-    // CUIT origen, moneda Y destinatario (debitoCuit + moneda + mismo/
-    // terceros, ver Parametría > "Límite diario de transferencias") — UNA
-    // sola consulta al servidor con todos los CUIT origen del archivo
-    // (cuánto ya transfirió cada uno hoy, por moneda y destinatario, ver
-    // getTransferidoHoyPorCuit en debinOutputStore.js), antes de procesar
-    // ninguna fila. limitesDiarioTransferencias.ARS.mismo/.terceros (e ídem
-    // USD) quedan en null si no hay límite configurado para esa combinación
-    // — en ese caso no se bloquea nada ahí, mismo comportamiento que antes
-    // de este feature.
-    let transferidoHoyPorCuit = null;
-    let limitesDiarioTransferencias = null;
-    if (isTransferenciaDebinFilesFlow(flow)) {
-      progressEl.textContent = 'Consultando límite diario de transferencias...';
-      try {
-        const limiteInfo = await fetchTransferenciasLimite(rows);
-        transferidoHoyPorCuit = limiteInfo.acumulado;
-        limitesDiarioTransferencias = limiteInfo.limites;
-      } catch (err) {
-        alert('Error consultando el límite diario de transferencias: ' + err.message);
-        return;
-      }
-    }
-
-    const startedAt = Date.now();
-
-    for (let i = 0; i < rows.length; i++) {
-      const rowNumber = i + 1;
-      const elapsedMs = Date.now() - startedAt;
-      // Cada fila hace varias llamadas reales a la API del banco (no algo que
-      // dependa de nuestro código): el ETA es solo un promedio de lo que ya
-      // tardaron las filas anteriores, no una estimación exacta.
-      let etaText = '';
-      if (rowNumber > 1) {
-        const avgMsPerRow = elapsedMs / (rowNumber - 1);
-        const remainingMs = avgMsPerRow * (rows.length - rowNumber + 1);
-        etaText = ` (transcurrido ${formatDurationShort(elapsedMs)}, restante estimado ~${formatDurationShort(remainingMs)})`;
-      }
-      progressEl.textContent = `Procesando fila ${rowNumber} de ${rows.length}...${etaText}`;
-
-      const row = rows[i];
-      const rowIdMensaje = generateIdMensaje();
-      let rowEntries;
-      let stepEntries = null; // solo se llena con la respuesta real de /api/run, alineada con expectedStepIndices
-      // Por default (Circuito = 0, o fila que ni llega a leer Circuito) se
-      // corren los 3 steps del flow. Circuito = 1 corre solo el step 3 (ver
-      // más abajo) — expectedStepIndices son los índices de flow.steps que
-      // esta fila debía correr, usados también para el resumen por step.
-      let expectedStepIndices = flow.steps.map((_, idx) => idx);
-
-      if (row.length !== flow.inputs.length) {
-        rowEntries = [
-          {
-            name: `Fila ${rowNumber}`,
-            status: 'Error',
-            requestSummary: null,
-            responseSummary: null,
-            httpStatusCode: null,
-            durationMs: 0,
-            errorMessage: `La fila tiene ${row.length} columna(s), se esperaban ${flow.inputs.length}.`,
-          },
-        ];
-      } else {
-        const inputs = {};
-        flow.inputs.forEach((inputDef, idx) => {
-          inputs[inputDef.variableName] = row[idx];
-        });
-        inputs.idMensajeGenerado = rowIdMensaje;
-
-        // Banco = primeros 3 dígitos del CBU, Sucursal = los 4 siguientes
-        // (mismo criterio para crédito y débito). mismoTitular = "1" si el
-        // CUIT destino y el CUIT origen de la fila coinciden, "0" si no.
-        let debinCbuError = null;
-        if (isTransferenciaDebinFilesFlow(flow)) {
-          const creditoCbu = (inputs.creditoCbu || '').trim();
-          const debitoCbu = (inputs.debitoCbu || '').trim();
-          if (!/^\d{22}$/.test(creditoCbu)) {
-            debinCbuError = `El CBU destino "${inputs.creditoCbu}" no tiene 22 dígitos numéricos.`;
-          } else if (!/^\d{22}$/.test(debitoCbu)) {
-            debinCbuError = `El CBU origen "${inputs.debitoCbu}" no tiene 22 dígitos numéricos.`;
-          } else {
-            inputs.creditoBanco = creditoCbu.slice(0, 3);
-            inputs.creditoSucursal = creditoCbu.slice(3, 7);
-            inputs.debitoBanco = debitoCbu.slice(0, 3);
-            inputs.debitoSucursal = debitoCbu.slice(3, 7);
-            inputs.mismoTitular = (inputs.creditoCuit || '').trim() === (inputs.debitoCuit || '').trim() ? '1' : '0';
-          }
-        }
-
-        // Límite diario de transferencias por CUIT origen, moneda Y
-        // destinatario (Parametría > debin.limiteDiarioArs/UsdMismoCuit/
-        // Terceros) — 4 acumulados y topes totalmente independientes entre
-        // sí, no se mezclan ARS con USD ni mismo CUIT con terceros. Si no
-        // hay límite configurado para la combinación de esta fila no se
-        // bloquea nada. Solo se evalúa si el CBU ya es válido (de donde
-        // sale inputs.mismoTitular): no tiene sentido sumar el importe de
-        // una fila con CBU inválido (que ni va a intentar transferirse) al
-        // acumulado del CUIT.
-        let limiteDiarioError = null;
-        if (!debinCbuError && isTransferenciaDebinFilesFlow(flow)) {
-          const debitoCuit = (inputs.debitoCuit || '').trim();
-          const moneda = normalizeMonedaCodigoLocal(inputs.moneda);
-          const destinatario = inputs.mismoTitular === '1' ? 'mismo' : 'terceros';
-          const limitesMoneda = limitesDiarioTransferencias ? limitesDiarioTransferencias[moneda] : null;
-          const limiteValor = limitesMoneda ? limitesMoneda[destinatario] : null;
-          if (limiteValor != null) {
-            const importeFila = Number(inputs.importe) || 0;
-            const yaTransferido = transferidoHoyPorCuit.get(transferidoHoyKeyLocal(debitoCuit, moneda, destinatario)) || 0;
-            if (yaTransferido + importeFila > limiteValor) {
-              const destinatarioLabel = destinatario === 'mismo' ? 'mismo CUIT' : 'terceros';
-              limiteDiarioError =
-                `Límite diario de transferencias en ${moneda} a ${destinatarioLabel} superado para el CUIT ` +
-                `${debitoCuit}: ya transfirió ${yaTransferido.toFixed(2)} hoy, esta fila (${importeFila.toFixed(2)}) ` +
-                `superaría el límite de ${limiteValor.toFixed(2)}.`;
-            }
-          }
-        }
-
-        // Circuito = 0: flujo completo (débito CC + crédito CA + alta de PF,
-        // como siempre). Circuito = 1: solo se recuperan las cuentas (ya
-        // resueltas para todas las filas por fetchAccountsByCuit) y se
-        // ejecuta únicamente la API de alta de Plazo Fijo, sin tocar Cuenta
-        // Corriente ni Caja de Ahorro. Cualquier otro valor es inválido.
-        let circuitoError = null;
-        let runSoloAlta = false;
-        if (isPlazoFijoCocosFilesSqlFlow(flow)) {
-          const circuito = (row[row.length - 1] || '').trim();
-          if (circuito === '1') {
-            runSoloAlta = true;
-            expectedStepIndices = [flow.steps.length - 1];
-          } else if (circuito !== '0') {
-            circuitoError = `El campo Circuito debe ser 0 o 1 (vino "${row[row.length - 1]}").`;
-          }
-        }
-
-        // Cuentas ya resueltas por fetchAccountsByCuit (una sola consulta
-        // para todo el archivo, antes del loop) — cuecodSistema5 (Caja de
-        // Ahorro) es obligatoria: si no se encontró, la fila queda en error
-        // sin llamar a ningún endpoint del banco (mismo criterio de
-        // seguridad que antes tenía el step SQL con requireVariables, pero
-        // ahora resuelto acá porque el flow ya no tiene ese step).
-        // cuecodSistema4 (Plazo Fijo) es opcional: si no se encontró, se
-        // manda 'null' (texto) para que el step 3 lo omita vía omitIfNull.
-        // Operación ya procesada antes (mismo cuit + numeroComprobante) — se
-        // bloquea sin llamar a ningún endpoint del banco, para no duplicar un
-        // débito/crédito/alta de plazo fijo real. Se chequea antes que la
-        // cuenta: si ya se hizo, no hace falta ni buscarla.
-        let duplicateError = null;
-        if (isPlazoFijoCocosFilesSqlFlow(flow)) {
-          const key = `${(row[0] || '').trim()}|${(row[4] || '').trim()}`;
-          if (duplicateOps.has(key)) {
-            duplicateError = `Esta operación (CUIT ${row[0]}, comprobante ${row[4]}) ya fue procesada antes — se bloquea para evitar una operación bancaria duplicada.`;
-          }
-        } else if (isTransferenciaDebinFilesFlow(flow)) {
-          const key = `${(row[3] || '').trim()}|${(row[6] || '').trim()}`;
-          if (duplicateOps.has(key)) {
-            duplicateError = `Esta transferencia (CUIT origen ${row[3]}, comprobante ${row[6]}) ya se realizó antes — se bloquea para evitar una transferencia duplicada.`;
-          }
-        }
-
-        // Cuentas ya resueltas por fetchAccountsByCuit (una sola consulta
-        // para todo el archivo, antes del loop) — cuecodSistema5 (Caja de
-        // Ahorro) es obligatoria: si no se encontró, la fila queda en error
-        // sin llamar a ningún endpoint del banco (mismo criterio de
-        // seguridad que antes tenía el step SQL con requireVariables, pero
-        // ahora resuelto acá porque el flow ya no tiene ese step).
-        // cuecodSistema4 (Plazo Fijo) es opcional: si no se encontró, se
-        // manda 'null' (texto) para que el step 3 lo omita vía omitIfNull.
-        let accountLookupError = null;
-        if (!duplicateError && isPlazoFijoCocosFilesSqlFlow(flow)) {
-          const cuit = (row[0] || '').trim();
-          const accounts = accountsByCuit.get(cuit);
-          if (!accounts || !accounts.cuecodSistema5) {
-            accountLookupError = `No se encontró cuenta de Caja de Ahorro (código de sistema 5) en Sybase para el CUIT ${cuit}.`;
-          } else {
-            inputs.cuecodSistema5 = accounts.cuecodSistema5;
-            inputs.cuecodSistema4 = accounts.cuecodSistema4 || 'null';
-          }
-        }
-
-        // Caja de Ahorro con débitos pendientes en IBS: la fila no se procesa (va al
-        // archivo de error) para que el crédito no se aplique a esos pendientes y el
-        // alta del plazo fijo quede sin fondos.
-        let pendienteError = null;
-        if (!duplicateError && !accountLookupError && isPlazoFijoCocosFilesSqlFlow(flow)) {
-          const pend = pendientesPorCuenta[String(parseInt(inputs.cuecodSistema5, 10))];
-          if (pend && pend.n > 0) {
-            const importe = (pend.importe / 100).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-            pendienteError = `Caja de Ahorro ${inputs.cuecodSistema5} con débitos pendientes en IBS (${pend.n} por $ ${importe}): no se procesa.`;
-          }
-        }
-        if (pendienteError) accountLookupError = pendienteError;
-
-        if (duplicateError || accountLookupError || circuitoError || debinCbuError || limiteDiarioError) {
-          rowEntries = [
-            {
-              name: `Fila ${rowNumber}`,
-              status: 'Error',
-              requestSummary: null,
-              responseSummary: null,
-              httpStatusCode: null,
-              durationMs: 0,
-              errorMessage: duplicateError || accountLookupError || circuitoError || debinCbuError || limiteDiarioError,
-              // Marca este motivo puntual (ver más abajo, bloque de
-              // dbnconsulta-...csv): a diferencia de un CBU inválido o una
-              // operación duplicada, el límite diario sí tiene que quedar
-              // registrado en dbnconsulta, igual que un rechazo de negocio.
-              isLimiteDiarioExceeded: !!limiteDiarioError && !duplicateError,
-            },
-          ];
-        } else {
-          try {
-            rowEntries = runSoloAlta
-              ? await runFlowByName(PLAZO_FIJO_SOLO_ALTA_FLOW_NAME, inputs, batchLogFileName)
-              : await runOnce(inputs, batchLogFileName);
-            stepEntries = rowEntries;
-            batchLogFileName = rowEntries.runLogFileName || batchLogFileName;
-          } catch (err) {
-            rowEntries = [
-              {
-                name: `Fila ${rowNumber}`,
-                status: 'Error',
-                requestSummary: null,
-                responseSummary: null,
-                httpStatusCode: null,
-                durationMs: 0,
-                errorMessage: err.message,
-              },
-            ];
-          }
-        }
-      }
-
-      // flowEngine marca con isCompensationStep las entries de onFailureSteps
-      // (contra-asientos u otra compensación) — separarlas de las entries de
-      // steps "normales" del flow ANTES de indexar por expectedStepIndices,
-      // porque un contra-asiento puede haber ocupado la misma posición de
-      // array que hubiera tenido el step siguiente que nunca llegó a
-      // correrse (ej. si falla "2. Crédito en Caja de Ahorro", el contra-
-      // asiento de Cuenta Corriente queda en la posición 2, la misma que
-      // tendría "3. Alta de Plazo Fijo" en el camino feliz).
-      const realStepEntries = stepEntries ? stepEntries.filter((entry) => !entry.isCompensationStep) : null;
-      const compensationEntries = stepEntries ? stepEntries.filter((entry) => entry.isCompensationStep) : [];
-
-      for (let s = 0; s < flow.steps.length; s++) {
-        if (!expectedStepIndices.includes(s)) {
-          stepCounts[s].skipped++;
-          continue;
-        }
-        const entry = realStepEntries ? realStepEntries[expectedStepIndices.indexOf(s)] : null;
-        const ok = !!entry && entry.status === 'Success';
-        if (ok) {
-          stepCounts[s].ok++;
-        } else {
-          stepCounts[s].error++;
-          const errorType = classifyStepErrorType(entry);
-          stepCounts[s].errorTypes[errorType] = (stepCounts[s].errorTypes[errorType] || 0) + 1;
-        }
-      }
-
-      // Todos los contra-asientos de esta fila (si los hubo) tienen que haber
-      // terminado en 'Success' para que la fila cuente como corregida.
-      if (compensationEntries.length > 0) {
-        const allOk = compensationEntries.every((entry) => entry && entry.status === 'Success');
-        if (allOk) contraasientoCounts.ok++;
-        else contraasientoCounts.error++;
-      }
-
-      renderCsvSummary(flow, rows.length, stepCounts, contraasientoCounts);
-
-      // Fila fallada: columnas de más/menos, cuenta no encontrada (nunca
-      // llegó a llamar a ningún endpoint), o algún paso terminó en error.
-      // Se guarda la fila tal cual vino en el archivo (aunque esté mal
-      // formada) + el IdMensaje que se le generó + el motivo del error, para
-      // el archivo pfouterror-.../dbnouterror-... (mismo formato para los dos
-      // flows, ver saveOutputFiles) — como cada corrida es de un solo flow,
-      // el mismo state.errorRows sirve para cualquiera de los dos sin
-      // mezclarse. Un flow CSV no muestra la tabla de log en pantalla (ver
-      // selectFlow) — sin el motivo acá, para una fila que nunca llegó a
-      // llamar a ningún endpoint (validación de columnas, CBU inválido,
-      // cuenta no encontrada) no queda registrado en ningún lado por qué
-      // falló: no hay request/response que loguear en logs/http/, y la UI
-      // solo muestra el conteo ok/error por paso, no el mensaje de cada fila.
-      const rowFailed = rowEntries.some((entry) => entry.status !== 'Success');
-      if (rowFailed && (isPlazoFijoCocosFilesSqlFlow(flow) || isTransferenciaDebinFilesFlow(flow))) {
-        const failedEntry = rowEntries.find((entry) => entry.status !== 'Success' && entry.errorMessage);
-        // Para un rechazo de negocio (ver isBusinessRejection) se prefiere el
-        // texto limpio de businessRejectionMessage (ej. "Cuenta No Existente")
-        // en vez del errorMessage técnico/verboso — el mismo texto que ya se
-        // usa en el semáforo (classifyStepErrorType) y en dbnconsulta-...csv.
-        const rowErrorMessage = failedEntry
-          ? failedEntry.isBusinessRejection && failedEntry.businessRejectionMessage
-            ? failedEntry.businessRejectionMessage
-            : failedEntry.errorMessage
-          : '';
-        state.errorRows.push([...row, rowIdMensaje, rowErrorMessage]);
-      }
-
-      // El último paso de este flow es el alta del plazo fijo; si terminó
-      // bien, su respuesta trae un array "output" con 2 items por plazo fijo
-      // (función 1 = capital, función 3 = interés) que comparten operación/
-      // vencimiento/tem/tna/importeNeto — se unifican en UNA sola fila por
-      // plazo fijo en state.pfDetailRows, para guardar aparte como CSV al
-      // terminar (ver saveOutputFiles). La tabla de log paso a paso ya no se
-      // muestra en pantalla para flows CSV
-      // (ver selectFlow); el detalle completo de cada request/response
-      // sigue en logs/http.log. Este bloque (y pfout-...csv en general) es
-      // específico de "Alta de Plazo Fijos - File": otros flows CSV (como
-      // "Transferencia DEBIN - File") no generan ese archivo de salida.
-      if (realStepEntries && isPlazoFijoCocosFilesSqlFlow(flow)) {
-        // realStepEntries (no stepEntries): si "2. Crédito en Caja de
-        // Ahorro" o "3. Alta de Plazo Fijo" fallaron, el último elemento de
-        // stepEntries sería el contra-asiento, no la respuesta de la alta —
-        // acá interesa específicamente la respuesta del último step REAL que
-        // se haya llegado a correr.
-        const lastEntry = realStepEntries[realStepEntries.length - 1];
-        if (lastEntry && lastEntry.status === 'Success' && lastEntry.responseSummary) {
-          try {
-            const parsed = JSON.parse(lastEntry.responseSummary);
-            const output = Array.isArray(parsed.output) ? parsed.output : [];
-            if (output.length > 0) {
-              const capital = output.find((item) => item.funcion === 1);
-              const interes = output.find((item) => item.funcion === 3);
-              // Items con una función distinta de 1 (capital) o 3 (interés) no
-              // deberían aparecer en la práctica, pero por si el banco agrega
-              // otro concepto en el futuro, no se pierden en silencio.
-              const otros = output.filter((item) => item.funcion !== 1 && item.funcion !== 3);
-              const first = output[0];
-              state.pfDetailRows.push({
-                numeroComprobante: row[4],
-                cuit: row[0],
-                apellidoNombre: row[1],
-                operacion: first.operacion,
-                vencimiento: first.vencimiento,
-                tem: first.tem,
-                tna: first.tna,
-                importeNeto: first.importeNeto,
-                montoCapital: capital ? capital.monto : '',
-                montoInteres: interes ? interes.monto : '',
-                otros: otros.length > 0
-                  ? otros.map((item) => `función ${item.funcion}: ${item.monto} (${item.accesorio})`).join(' | ')
-                  : '',
-                idMensaje: rowIdMensaje,
-                realizado: 's',
-              });
-              // Se registra como operación exitosa (para bloquear un futuro
-              // reintento del mismo cuit+numeroComprobante) recién acá, con
-              // el mismo criterio que decide si entra a pfDetailRows — nunca
-              // antes de haber confirmado la alta real del plazo fijo.
-              // cajaAhorro/importeNeto/fechaVencimiento/tipoCircuito
-              // quedan en operaciones_procesadas además de en
-              // pfDetailRows/pfout-...csv — mismos valores, pero acá quedan
-              // ligados al registro antiduplicado en vez de a un archivo.
-              // pfPagado arranca siempre en false/0 acá: confirmar el alta
-              // no es lo mismo que confirmar que el plazo fijo se pagó —
-              // eso lo marca otro proceso más adelante.
-              const rowCuit = (row[0] || '').trim();
-              const rowAccounts = accountsByCuit ? accountsByCuit.get(rowCuit) : null;
-              // La respuesta de un alta OK trae en output[].codigoCuenta la
-              // cuenta de Plazo Fijo (sist 4) recién creada por IBS. Si este
-              // CUIT no tenía cuenta de PF al arrancar la corrida (quedó sin
-              // cuecodSistema4 en el Map que arma fetchAccountsByCuit, UNA
-              // sola vez para todo el archivo), hay que completarla ACÁ: si
-              // no, una segunda fila del mismo CUIT en el mismo archivo
-              // seguiría mandando "codigoCuenta" vacío (ver omitIfNull en el
-              // step "3. Alta de Plazo Fijo") e IBS la rechaza con "la cuenta
-              // ingresada no pertenece al cliente", porque ya le creó una
-              // cuenta de PF con la fila anterior pero este alta no la
-              // referencia.
-              if (rowAccounts && first.codigoCuenta != null && String(first.codigoCuenta) !== '') {
-                rowAccounts.cuecodSistema4 = String(first.codigoCuenta);
-              }
-              const operationRecord = {
-                cuit: rowCuit,
-                numeroComprobante: (row[4] || '').trim(),
-                idMensaje: rowIdMensaje,
-                cajaAhorro: (rowAccounts && rowAccounts.cuecodSistema5) || '',
-                importeNeto: first.importeNeto,
-                fechaVencimiento: first.vencimiento,
-                tipoCircuito: (row[row.length - 1] || '').trim(),
-                pfPagado: false,
-                apellidoNombre: (row[1] || '').trim(),
-                monto: (row[2] || '').trim(),
-                plazo: (row[3] || '').trim(),
-                operacion: first.operacion,
-                tna: first.tna,
-              };
-              state.successfulOperations.push(operationRecord);
-              // Registrar ACÁ, fila por fila, no solo en el bloque final de
-              // más abajo (al terminar TODO el archivo): si el proceso se
-              // corta a mitad de camino (pestaña cerrada, red caída, página
-              // recargada) antes de llegar a ese bloque final, esta fila —
-              // que YA se dio de alta en el banco — queda igual protegida
-              // contra un reintento futuro del mismo archivo. Sin esto, un
-              // alta real que sí se había hecho quedaba sin registrar, y
-              // volver a subir el mismo CSV repetía débito/crédito/alta
-              // (caso real: comprobante 4397, dado de alta dos veces el
-              // 03/11 porque la primera corrida se cortó antes del registro
-              // final). ON DUPLICATE KEY UPDATE en addProcessedOperations
-              // (ver processedOperationsStore.js) hace que registrar la misma
-              // fila acá Y en el bloque final (si ambos llegan a correr) no
-              // sea un problema. Falla de red puntual acá no aborta el resto
-              // del archivo — el bloque final sigue siendo el respaldo del
-              // caso normal (corrida que termina sin cortarse).
-              try {
-                await apiFetch('/api/register-operations', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ operations: [operationRecord] }),
-                });
-              } catch (err) {
-                // Sin acción: el bloque final al terminar el archivo reintenta
-                // el registro de todas las operaciones exitosas igual.
-              }
-            }
-          } catch (err) {
-            // La respuesta no vino en el formato esperado (JSON con "output": [...]);
-            // no se agrega detalle de esta fila, pero la fila sigue contando
-            // como éxito en el resumen de arriba.
-          }
-        }
-      }
-
-      // Análogo al bloque de arriba, pero para "Transferencia DEBIN - File":
-      // la respuesta trae el resultado de la evaluación en
-      // params.response.respuesta (codigo/descripcion/id — mismo jsonPath
-      // que extractVariables usa para codigoRespuesta/descripcionRespuesta/
-      // idRespuesta, ver Flows/transferencia-debin-files.json) — se vuelca
-      // en dbnout-...csv (ver saveOutputFiles) junto con los 9 valores de la
-      // fila de entrada, para no tener que cruzar ese archivo con el CSV
-      // original.
-      if (realStepEntries && isTransferenciaDebinFilesFlow(flow)) {
-        const lastEntry = realStepEntries[realStepEntries.length - 1];
-        if (lastEntry && lastEntry.status === 'Success' && lastEntry.responseSummary) {
-          try {
-            const parsed = JSON.parse(lastEntry.responseSummary);
-            const respuesta = (parsed.params && parsed.params.response && parsed.params.response.respuesta) || {};
-            state.debinDetailRows.push({
-              creditoCuit: row[0] || '',
-              creditoCbu: row[1] || '',
-              creditoTitular: row[2] || '',
-              debitoCuit: row[3] || '',
-              debitoCbu: row[4] || '',
-              debitoTitular: row[5] || '',
-              idComprobante: row[6] || '',
-              moneda: row[7] || '',
-              importe: row[8] || '',
-              codigoRespuesta: respuesta.codigo != null ? respuesta.codigo : '',
-              descripcionRespuesta: respuesta.descripcion != null ? respuesta.descripcion : '',
-              idRespuesta: respuesta.id != null ? respuesta.id : '',
-              idMensaje: rowIdMensaje,
-              realizado: 's',
-            });
-            // Se suma al acumulado EN MEMORIA del CUIT origen + moneda +
-            // destinatario (no alcanza con lo que ya traía el servidor al
-            // arrancar la corrida, ver fetchTransferenciasLimite): si el
-            // mismo CUIT aparece en otra fila más abajo de este mismo
-            // archivo CON LA MISMA MONEDA Y EL MISMO DESTINATARIO, tiene que
-            // ver este importe ya sumado — mismo criterio que el Map de
-            // cuentas de "Alta de Plazo Fijos - File" (ver
-            // fetchAccountsByCuit).
-            if (transferidoHoyPorCuit) {
-              const creditoCuit = (row[0] || '').trim();
-              const debitoCuit = (row[3] || '').trim();
-              const importeFila = Number(row[8]) || 0;
-              const destinatario = creditoCuit === debitoCuit ? 'mismo' : 'terceros';
-              // row[7] (moneda) va tal cual: transferidoHoyKeyLocal ya
-              // normaliza el código numérico (32/032 -> ARS, 840 -> USD).
-              const key = transferidoHoyKeyLocal(debitoCuit, row[7], destinatario);
-              transferidoHoyPorCuit.set(key, (transferidoHoyPorCuit.get(key) || 0) + importeFila);
-            }
-            // Mismas columnas que la fila de dbnconsulta que se arma al
-            // final (ver el loop de consultas), con la consulta de estado
-            // todavía sin hacer — si el proceso se corta, queda así en la base.
-            const pendingConsultaRow = {
-              idMensaje: rowIdMensaje,
-              idComprobante: row[6] || '',
-              idOperacion: respuesta.id != null ? respuesta.id : '',
-              creditoCuit: row[0] || '',
-              creditoCbu: row[1] || '',
-              creditoTitular: row[2] || '',
-              debitoCuit: row[3] || '',
-              debitoCbu: row[4] || '',
-              debitoTitular: row[5] || '',
-              moneda: row[7] || '',
-              importe: row[8] || '',
-              codigoRespuestaTransferencia: respuesta.codigo != null ? respuesta.codigo : '',
-              descripcionRespuestaTransferencia: respuesta.descripcion != null ? respuesta.descripcion : '',
-              realizado: 's',
-              errorConsulta: 'Consulta de estado pendiente',
-            };
-            for (const col of DEBIN_CONSULTA_COLUMNS) pendingConsultaRow[col] = '';
-            await registrarDbnConsultaRow(pendingConsultaRow);
-          } catch (err) {
-            // La respuesta no vino en el formato esperado; no se agrega
-            // detalle de esta fila, pero la fila sigue contando como éxito
-            // en el resumen de arriba.
-          }
-        }
-      }
-
-      // Fila fallada (mismo criterio que errorRows más arriba): también entra
-      // a pfout-...csv, con los datos que sí tenemos del archivo de entrada
-      // (numeroComprobante/cuit/apellidoNombre) y en blanco el resto de las
-      // columnas del plazo fijo (nunca se llegó a dar de alta) — así el
-      // archivo de salida queda con una fila por cada fila del archivo de
-      // entrada, se haya completado o no, y "realizado" = "n" marca cuál es
-      // cuál sin tener que cruzar con pfouterror-....
-      if (rowFailed && isPlazoFijoCocosFilesSqlFlow(flow)) {
-        state.pfDetailRows.push({
-          numeroComprobante: row[4] || '',
-          cuit: row[0] || '',
-          apellidoNombre: row[1] || '',
-          operacion: '',
-          vencimiento: '',
-          tem: '',
-          tna: '',
-          importeNeto: '',
-          montoCapital: '',
-          montoInteres: '',
-          otros: '',
-          idMensaje: rowIdMensaje,
-          realizado: 'n',
-        });
-      }
-
-      // Análogo al bloque de arriba, para "Transferencia DEBIN - File":
-      // columnas de la respuesta en blanco (nunca se llegó a transferir).
-      if (rowFailed && isTransferenciaDebinFilesFlow(flow)) {
-        state.debinDetailRows.push({
-          creditoCuit: row[0] || '',
-          creditoCbu: row[1] || '',
-          creditoTitular: row[2] || '',
-          debitoCuit: row[3] || '',
-          debitoCbu: row[4] || '',
-          debitoTitular: row[5] || '',
-          idComprobante: row[6] || '',
-          moneda: row[7] || '',
-          importe: row[8] || '',
-          codigoRespuesta: '',
-          descripcionRespuesta: '',
-          idRespuesta: '',
-          idMensaje: rowIdMensaje,
-          realizado: 'n',
-        });
-
-        // Si la fila falló puntualmente porque (a) el titular real del CBU
-        // destino (ConsultaCBU) no coincide con el CUIT destino del
-        // archivo, (b) Nova-Link rechazó la transferencia por un motivo de
-        // negocio (HTTP 200 con una descripcionRespuesta puntual — ver
-        // failIfEquals en el step "2. Transferencia DEBIN": hoy cubre
-        // "ERROR GENERAL GARANTIAS" y "No existe saldo para efectuar el
-        // debito", agregar otro motivo es solo otra tupla ahí), o (c) se
-        // bloqueó por superar el límite diario (ver limiteDiarioError más
-        // arriba) — también se agrega una fila a dbnconsulta-...csv (además
-        // de dbnouterror-...csv) con el mismo formato fijo para todos los
-        // casos (compradorCuentaCbu/estadoCodigo/estadoDescripcion, no
-        // errorConsulta) — solo cambia el texto de estadoDescripcion. A
-        // diferencia de un CBU inválido o una operación duplicada (que NO
-        // generan fila en dbnconsulta, solo en dbnouterror), el límite
-        // diario sí queda acá: es un rechazo que vale la pena ver en el
-        // mismo lugar que el resto de los rechazos de negocio.
-        const mismatchEntry = rowEntries.find((entry) => entry.isVariableMismatch);
-        const businessRejectionEntry = rowEntries.find((entry) => entry.isBusinessRejection);
-        const limiteDiarioEntry = rowEntries.find((entry) => entry.isLimiteDiarioExceeded);
-        if (mismatchEntry || businessRejectionEntry || limiteDiarioEntry) {
-          // Si fue un rechazo de negocio, el step "2. Transferencia DEBIN" sí
-          // llegó a correr y responseSummary ya tiene el body completo (se
-          // guarda ANTES de evaluar failIfEquals, ver invokeHttpStep en
-          // flowEngine.js) — se puede sacar codigo/descripcion de la
-          // transferencia en sí de ahí, igual que el bloque de éxito más
-          // arriba. Si fue un mismatch de CUIT/CBU o se bloqueó por el
-          // límite diario, el step 2 nunca corrió: no hay respuesta de
-          // transferencia que parsear, quedan en blanco.
-          let codigoRespuestaTransferencia = '';
-          let descripcionRespuestaTransferencia = '';
-          if (businessRejectionEntry && businessRejectionEntry.responseSummary) {
-            try {
-              const parsed = JSON.parse(businessRejectionEntry.responseSummary);
-              const respuesta = (parsed.params && parsed.params.response && parsed.params.response.respuesta) || {};
-              codigoRespuestaTransferencia = respuesta.codigo != null ? respuesta.codigo : '';
-              descripcionRespuestaTransferencia = respuesta.descripcion != null ? respuesta.descripcion : '';
-            } catch (err) {
-              // Respuesta no vino en el formato esperado; quedan en blanco.
-            }
-          }
-
-          const consultaRow = {
-            idMensaje: rowIdMensaje,
-            idComprobante: row[6] || '',
-            idOperacion: '',
-            // Datos del archivo de entrada (mismo orden de columnas que el
-            // resto del código usa para esta fila, ver debinDetailRows más
-            // arriba) — se guardan además de compradorCuentaCbu/etc. de
-            // abajo, no en su reemplazo.
-            creditoCuit: row[0] || '',
-            creditoCbu: row[1] || '',
-            creditoTitular: row[2] || '',
-            debitoCuit: row[3] || '',
-            debitoCbu: row[4] || '',
-            debitoTitular: row[5] || '',
-            moneda: row[7] || '',
-            importe: row[8] || '',
-            // Resultado de la transferencia original (no el de la consulta
-            // de estado, que son los campos sueltos más abajo) — la fila
-            // nunca llegó a transferirse con éxito, así que realizado = 'n'.
-            codigoRespuestaTransferencia,
-            descripcionRespuestaTransferencia,
-            realizado: 'n',
-            errorConsulta: '',
-          };
-          for (const col of DEBIN_CONSULTA_COLUMNS) consultaRow[col] = '';
-          consultaRow.compradorCuentaCbu = row[4] || ''; // CBU origen (debitoCbu)
-          consultaRow.estadoCodigo = 'Error';
-          consultaRow.estadoDescripcion = mismatchEntry
-            ? 'El CUIT no coincide con el CBU Destino'
-            : limiteDiarioEntry
-              ? 'Transferencia no realizada, supera el limite diario'
-              : businessRejectionEntry.businessRejectionMessage;
-          state.debinConsultaRows.push(consultaRow);
-          await registrarDbnConsultaRow(consultaRow);
-        }
-      }
-
-      const prefixed = rowEntries.map((entry) => ({ ...entry, name: `Fila ${rowNumber} — ${entry.name}` }));
-      state.lastLog = state.lastLog.concat(prefixed);
-      document.getElementById('saveLogBtn').disabled = state.lastLog.length === 0;
-      // Apenas termina la fila, su línea va al archivo de salida en files/.
-      await flushOutputIncremental(flow, batchLogFileName, enviadas);
-    }
-
-    let doneText = `Listo: ${rows.length} fila(s) procesada(s) en ${formatDurationShort(Date.now() - startedAt)}.`;
-
-    if (state.successfulOperations.length > 0) {
-      try {
-        const res = await apiFetch('/api/register-operations', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ operations: state.successfulOperations }),
-        });
-        if (!res.ok) {
-          // apiFetch no tira excepción para un 4xx/5xx (devuelve la Response
-          // tal cual) — sin este chequeo, un error del servidor acá (ej. la
-          // tabla operaciones_procesadas sin las columnas nuevas todavía)
-          // pasaba desapercibido: el catch de abajo solo agarra fallas de
-          // red, nunca una respuesta de error real.
-          let data = null;
-          try {
-            data = await res.json();
-          } catch (err) {
-            // Respuesta de error sin body JSON (ej. un 500 crudo del server) — se
-            // avisa igual, solo que sin el detalle de data.error.
-          }
-          throw new Error((data && data.error) || `HTTP ${res.status}`);
-        }
-      } catch (err) {
-        // Si esto falla, las operaciones que sí se dieron de alta no quedan
-        // protegidas contra un reintento futuro del mismo archivo — hay que
-        // avisar, no fallar en silencio.
-        alert('Atención: no se pudieron registrar las operaciones exitosas para evitar duplicados en el futuro: ' + err.message);
-      }
-    }
-
-    // "Transferencia DEBIN - File": una consulta por cada transferencia que
-    // sí se hizo (realizado = "s" y con idRespuesta), usando
-    // DEBIN_CONSULTAR_FLOW_NAME. Un error puntual en una consulta (red,
-    // HTTP distinto de 200, respuesta con formato inesperado) no aborta el
-    // resto — queda registrado en la columna errorConsulta de esa fila, ya
-    // que la transferencia en sí ya se hizo y no depende de esto.
-    if (isTransferenciaDebinFilesFlow(flow)) {
-      const toQuery = state.debinDetailRows.filter((row) => row.realizado === 's' && row.idRespuesta);
-
-      // Espera DEBIN_CONSULTA_DELAY_SECONDS antes de la primera consulta:
-      // Nova-Link puede tardar en terminar de resolver el DEBIN, así que
-      // consultar de entrada podría traer un estado todavía no definitivo.
-      // Con contador visible en pantalla para que se note que la app sigue
-      // viva mientras espera (no es que se colgó).
-      if (toQuery.length > 0) {
-        for (let remaining = DEBIN_CONSULTA_DELAY_SECONDS; remaining > 0; remaining--) {
-          progressEl.textContent = `Esperando ${remaining}s antes de consultar el estado de las transferencias...`;
-          await sleep(1000);
-        }
-      }
-
-      for (let i = 0; i < toQuery.length; i++) {
-        const detailRow = toQuery[i];
-        progressEl.textContent = `Consultando estado de transferencias (${i + 1} de ${toQuery.length})...`;
-
-        const consultaRow = {
-          idMensaje: detailRow.idMensaje,
-          idComprobante: detailRow.idComprobante,
-          idOperacion: detailRow.idRespuesta,
-          // Datos del archivo de entrada: detailRow ya los tiene (ver
-          // debinDetailRows más arriba), se copian tal cual.
-          creditoCuit: detailRow.creditoCuit || '',
-          creditoCbu: detailRow.creditoCbu || '',
-          creditoTitular: detailRow.creditoTitular || '',
-          debitoCuit: detailRow.debitoCuit || '',
-          debitoCbu: detailRow.debitoCbu || '',
-          debitoTitular: detailRow.debitoTitular || '',
-          moneda: detailRow.moneda || '',
-          importe: detailRow.importe || '',
-          // Resultado de la transferencia original (detailRow ya lo tiene,
-          // viene de la respuesta del POST credin) — esta fila solo llega
-          // acá si realizado ya era 's' (ver el filtro de toQuery).
-          codigoRespuestaTransferencia: detailRow.codigoRespuesta || '',
-          descripcionRespuestaTransferencia: detailRow.descripcionRespuesta || '',
-          realizado: 's',
-          errorConsulta: '',
-        };
-        for (const col of DEBIN_CONSULTA_COLUMNS) consultaRow[col] = '';
-
-        // Se consulta de nuevo mientras el estado sea intermedio (2000 / 0500,
-        // ver clasificarEstadoDebin); un estado final decide: 0600 acepta,
-        // cualquier otro rechaza.
-        let clasificacion = 'sin-estado';
-        for (let intento = 1; intento <= DEBIN_CONSULTA_MAX_INTENTOS; intento++) {
-          consultaRow.errorConsulta = '';
-          try {
-            const consultaEntries = await runFlowByName(
-              DEBIN_CONSULTAR_FLOW_NAME,
-              { idOperacion: detailRow.idRespuesta },
-              batchLogFileName
-            );
-            batchLogFileName = consultaEntries.runLogFileName || batchLogFileName;
-            const lastEntry = consultaEntries[consultaEntries.length - 1];
-            if (lastEntry && lastEntry.status === 'Success' && lastEntry.responseSummary) {
-              const parsed = JSON.parse(lastEntry.responseSummary);
-              Object.assign(consultaRow, extractDebinConsultaFields(parsed));
-              clasificacion = clasificarEstadoDebin(consultaRow.estadoCodigo, consultaRow.estadoDescripcion);
-            } else {
-              consultaRow.errorConsulta = (lastEntry && lastEntry.errorMessage) || 'No se pudo consultar el estado de la transferencia.';
-              clasificacion = 'sin-estado';
-            }
-          } catch (err) {
-            consultaRow.errorConsulta = err.message;
-            clasificacion = 'sin-estado';
-          }
-          if (clasificacion === 'aceptar' || clasificacion === 'rechazar') break;
-          if (intento < DEBIN_CONSULTA_MAX_INTENTOS) {
-            for (let remaining = DEBIN_CONSULTA_REINTENTO_SECONDS; remaining > 0; remaining--) {
-              progressEl.textContent = `Transferencia ${i + 1} de ${toQuery.length}: estado ${consultaRow.estadoCodigo || 'sin definir'}, reconsultando en ${remaining}s (intento ${intento} de ${DEBIN_CONSULTA_MAX_INTENTOS})...`;
-              await sleep(1000);
-            }
-          }
-        }
-
-        if (clasificacion === 'rechazar') {
-          consultaRow.realizado = 'n';
-          detailRow.realizado = 'n';
-        } else if (clasificacion === 'intermedio' && !consultaRow.errorConsulta) {
-          consultaRow.errorConsulta = `Estado ${consultaRow.estadoCodigo} sin resolver tras ${DEBIN_CONSULTA_MAX_INTENTOS} consultas`;
-        }
-
-        state.debinConsultaRows.push(consultaRow);
-        await registrarDbnConsultaRow(consultaRow);
-      }
-    }
-
-    const saved = await saveOutputFiles(flow, batchLogFileName);
-    const savedFiles = [saved.batchOkFileName, saved.batchErrorFileName, saved.consultaOkFileName].filter(Boolean);
-    if (savedFiles.length > 0) {
-      doneText += ` Guardado en files/: ${savedFiles.join(', ')}.`;
-    }
-
-    // "Archivos de salida" arma sus filas leyendo esto de logs/http/ (ver
-    // handleOutputFilesGet en server.js) — sin este resumen, la corrida
-    // sigue apareciendo en la lista (por el log), solo que sin flow/usuario/
-    // pasos. pasosOk/pasosError son por FILA del CSV, no por step HTTP
-    // individual (más útil de leer que el conteo de steps que ya guarda
-    // security.log). Un solo resumen para toda la corrida (batchLogFileName
-    // es también el log de "Consulta DEBIN (solo)" ahora, ver más arriba) —
-    // ya no hace falta un segundo postRunSummary aparte para la consulta.
-    const pasosOk =
-      state.pfDetailRows.filter((r) => r.realizado === 's').length +
-      state.debinDetailRows.filter((r) => r.realizado === 's').length;
-    const pasosError = state.errorRows.length;
-    // "Transferencia DEBIN - File" no guarda su propio archivo "ok" bajo el
-    // runId de la corrida (batchOkFileName siempre queda null para ese
-    // flow, ver saveOutputFiles): el archivo con el detalle completo
-    // (dbnconsulta-..., incluidos los rechazos de negocio) se guarda con un
-    // runId PROPIO (consultaOkFileName). Como cada corrida es de un solo
-    // flow CSV, nunca se llenan los dos a la vez — hay que reportar el que
-    // haya, para que "Archivos de salida" (y el botón "Descargar OK") sepan
-    // de qué archivo se trata.
-    const reportedOkFileName = saved.consultaOkFileName || saved.batchOkFileName;
-    if (batchLogFileName) {
-      await postRunSummary(batchLogFileName, flow.name, reportedOkFileName, saved.batchErrorFileName, pasosOk, pasosError);
-    }
-    progressEl.textContent = doneText;
+    csvFileInput.value = '';
+    seguirCorrida(data.id, true);
   } catch (err) {
-    // La corrida se cortó: igual se guardan (y descargan) los archivos de salida con
-    // las filas que se llegaron a procesar, para no perder el OK de lo que sí se hizo.
-    let guardados = '';
-    if (batchLogFileName && (state.pfDetailRows.length > 0 || state.errorRows.length > 0 || state.debinConsultaRows.length > 0)) {
-      try {
-        const saved = await saveOutputFiles(flow, batchLogFileName);
-        const savedFiles = [saved.batchOkFileName, saved.batchErrorFileName, saved.consultaOkFileName].filter(Boolean);
-        if (savedFiles.length > 0) guardados = ` Se guardaron las filas procesadas hasta el error en files/: ${savedFiles.join(', ')}.`;
-        const pasosOk = state.pfDetailRows.filter((r) => r.realizado === 's').length + state.debinDetailRows.filter((r) => r.realizado === 's').length;
-        await postRunSummary(batchLogFileName, flow.name, saved.consultaOkFileName || saved.batchOkFileName, saved.batchErrorFileName, pasosOk, state.errorRows.length);
-      } catch (saveErr) {
-        guardados = ` Tampoco se pudieron guardar los archivos de salida: ${saveErr.message}`;
+    progressEl.textContent = 'Error subiendo el archivo: ' + err.message;
+    alert(progressEl.textContent);
+    runBtn.disabled = false;
+  }
+}
+
+// Seguimiento de una corrida del servidor: consulta el avance cada 1,5 s mientras esté
+// en curso. Pinta solo si el flow de la corrida es el que está elegido en pantalla.
+// Si se la vio en curso desde esta pantalla, al terminar descarga los archivos de
+// salida (igual quedan en "Archivos de salida").
+state.corridas = {};
+function seguirCorrida(id, iniciadaAca = false) {
+  if (state.corridas[id] && state.corridas[id].siguiendo) return;
+  const seg = state.corridas[id] || { id, logDesde: 0, vistaEnCurso: false, descargada: false };
+  seg.siguiendo = true;
+  if (iniciadaAca) seg.vistaEnCurso = true;
+  state.corridas[id] = seg;
+  state.lastLog = [];
+
+  const tick = async () => {
+    let c;
+    try {
+      const res = await apiFetch(`/api/corridas?id=${encodeURIComponent(id)}&desde=${seg.logDesde}`);
+      c = await res.json();
+      if (!res.ok) {
+        seg.siguiendo = false;
+        pintarCorrida(null, c.error || 'No se pudo consultar la corrida.');
+        return;
+      }
+    } catch (err) {
+      setTimeout(tick, 3000); // error de red puntual: se reintenta
+      return;
+    }
+    if (Array.isArray(c.log) && c.log.length > 0) {
+      seg.logDesde += c.log.length;
+      if (state.selectedFlow && state.selectedFlow.name === c.flowName) {
+        state.lastLog = state.lastLog.concat(c.log);
+        document.getElementById('saveLogBtn').disabled = state.lastLog.length === 0;
       }
     }
-    progressEl.textContent = `La corrida se cortó por un error: ${err.message}.${guardados}`;
-    alert('Error procesando el CSV: ' + err.message + guardados);
-  } finally {
-    runBtn.disabled = false;
+    if (c.estado === 'en_curso') seg.vistaEnCurso = true;
+    pintarCorrida(c);
+    if (c.estado === 'en_curso') {
+      setTimeout(tick, 1500);
+      return;
+    }
+    seg.siguiendo = false;
+    if (seg.vistaEnCurso && !seg.descargada && c.archivos) {
+      seg.descargada = true;
+      for (const nombre of [c.archivos.ok, c.archivos.error, c.archivos.consulta].filter(Boolean)) {
+        await downloadOutputFile(nombre);
+      }
+    }
+  };
+  tick();
+}
+
+function pintarCorrida(c, error) {
+  const progressEl = document.getElementById('csvProgress');
+  const runBtn = document.getElementById('runBtn');
+  if (!c) {
+    progressEl.textContent = error || '';
+    updateRunButtonState();
+    return;
+  }
+  if (!state.selectedFlow || state.selectedFlow.name !== c.flowName) return;
+  const enCurso = c.estado === 'en_curso';
+  const quien = state.currentUser && c.usuario !== state.currentUser.username ? ` Iniciada por ${c.usuario}.` : '';
+  const archivo = c.fileName ? ` Archivo: ${c.fileName}.` : '';
+  const avisos = (c.avisos || []).length ? ` ${c.avisos.join(' ')}` : '';
+  progressEl.textContent = enCurso
+    ? `${c.texto}${archivo}${quien} La corrida sigue en el servidor aunque refresques o cierres esta pantalla.`
+    : `${c.texto}${archivo}${quien}${avisos}`;
+  if (c.stepCounts) renderCsvSummary(state.selectedFlow, c.total, c.stepCounts, c.contraasientoCounts);
+  if (enCurso) runBtn.disabled = true;
+  else updateRunButtonState();
+}
+
+// Al entrar (o al elegir un flow CSV): si hay una corrida en curso de ese flow, se
+// retoma su seguimiento. Las del usuario actual además seleccionan su flow.
+async function retomarCorridas(soloFlow = null) {
+  try {
+    const res = await apiFetch('/api/corridas');
+    if (!res.ok) return;
+    const data = await res.json();
+    const lista = data.corridas || [];
+    if (soloFlow) {
+      const c = lista.find((x) => x.flowName === soloFlow && x.estado === 'en_curso');
+      if (c) seguirCorrida(c.id);
+      return;
+    }
+    const mia = lista.find((x) => x.estado === 'en_curso' && state.currentUser && x.usuario === state.currentUser.username);
+    if (mia && state.flows.some((f) => f.name === mia.flowName)) {
+      selectFlow(mia.flowName);
+      seguirCorrida(mia.id, true);
+    }
+  } catch (err) {
+    // Sin corridas para retomar.
   }
 }
 
@@ -2479,112 +1407,6 @@ async function saveOutputFile(runId, variant, kind, content) {
     alert(`Error de red guardando el archivo de salida: ` + err.message);
     return null;
   }
-}
-
-// Al terminar de procesar el CSV: guarda, si corresponde, hasta 3 archivos.
-// El de la corrida principal (pfout, más el de error si hubo filas
-// fallidas) comparte runId con batchLogFileName. El de la consulta DEBIN
-// (dbnconsulta, solo para "Transferencia DEBIN - File") tiene su propio
-// runId — un timestamp propio, no atado a ningún log — porque el nombre
-// tiene que seguir empezando con su propio slug ("...-consulta-debin-solo",
-// no el de la corrida principal), aunque el log de esa consulta ahora sea
-// el MISMO archivo que batchLogFileName (ver runFlowFromCsv: ya no hay un
-// consultaLogFileName aparte, todo el detalle HTTP de una corrida de
-// "Transferencia DEBIN - File" — transferencias y consultas — queda en un
-// solo .log). "Transferencia DEBIN - File" ya NO genera su propio archivo
-// "ok" (dbnout): con dbnouterror-... (las filas que fallaron) y
-// dbnconsulta-... (el estado de las que sí se transfirieron, incluidos los
-// rechazos de negocio que ya arman su propia fila ahí) alcanza — el
-// contenido de dbnout terminaba duplicando lo que ya se puede ver en esos
-// dos. Como cada corrida es de un solo flow CSV, nunca se mezclan
-// pfDetailRows con debinDetailRows en la misma corrida — alcanza con mirar
-// cuál de los dos tiene filas para saber cuál generar. debinDetailRows
-// sigue existiendo en memoria igual (lo usa el loop de consultas y el
-// conteo de pasosOk más abajo), solo dejó de volcarse a un archivo propio.
-// Columnas de pfout-...csv (archivo OK de "Alta de Plazo Fijos - File").
-const PF_OUT_HEADERS = ['numeroComprobante', 'cuit', 'apellidoNombre', 'operacion', 'vencimiento', 'tem', 'tna', 'importeNeto', 'montoCapital', 'montoInteres', 'otros', 'idMensaje', 'realizado'];
-
-// Durante la corrida, después de cada fila: manda a files/ (POST /api/append-output)
-// las líneas nuevas del archivo OK (pfDetailRows) y del de error (errorRows). Si el
-// proceso se corta en el medio (se cierra el navegador, se cae la red...), el
-// archivo de salida ya tiene todas las filas procesadas hasta ese momento y se puede
-// bajar desde "Archivos de salida". Al terminar, saveOutputFiles lo reescribe
-// completo y lo descarga como siempre. Un error acá no corta la corrida: solo se avisa
-// una vez en la consola (al final se guarda el archivo completo igual).
-async function flushOutputIncremental(flow, batchLogFileName, enviadas) {
-  if (!batchLogFileName) return;
-  const runId = deriveRunId(batchLogFileName, flow);
-  const enviar = async (variant, header, line) => {
-    const res = await apiFetch('/api/append-output', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ runId, variant, header, line }),
-    });
-    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
-  };
-  try {
-    while (enviadas.ok < state.pfDetailRows.length) {
-      const row = state.pfDetailRows[enviadas.ok];
-      await enviar('ok', PF_OUT_HEADERS.join(','), PF_OUT_HEADERS.map((h) => csvEscape(row[h])).join(','));
-      enviadas.ok++;
-    }
-    while (enviadas.error < state.errorRows.length) {
-      await enviar('error', null, state.errorRows[enviadas.error].map(csvEscape).join(','));
-      enviadas.error++;
-    }
-  } catch (err) {
-    if (!enviadas.avisado) console.warn('No se pudo guardar la fila en el archivo de salida (se guarda completo al final):', err.message);
-    enviadas.avisado = true;
-  }
-}
-
-async function saveOutputFiles(flow, batchLogFileName) {
-  const result = { batchOkFileName: null, batchErrorFileName: null, consultaOkFileName: null };
-  if (
-    state.pfDetailRows.length === 0 &&
-    state.debinConsultaRows.length === 0 &&
-    state.errorRows.length === 0
-  ) {
-    return result;
-  }
-
-  const batchRunId = deriveRunId(batchLogFileName, flow);
-
-  if (state.pfDetailRows.length > 0) {
-    const headers = PF_OUT_HEADERS;
-    const lines = [headers.join(',')];
-    for (const row of state.pfDetailRows) {
-      lines.push(headers.map((h) => csvEscape(row[h])).join(','));
-    }
-    result.batchOkFileName = await saveOutputFile(batchRunId, 'ok', 'pfout', lines.join('\r\n'));
-  }
-
-  if (state.errorRows.length > 0) {
-    // Sin fila de encabezado, a propósito: cada fila queda igual a como
-    // vino en el archivo de entrada (que tampoco lleva encabezado) más el
-    // IdMensaje al final.
-    const lines = state.errorRows.map((row) => row.map(csvEscape).join(','));
-    result.batchErrorFileName = await saveOutputFile(batchRunId, 'error', null, lines.join('\r\n'));
-  }
-
-  if (state.debinConsultaRows.length > 0) {
-    const consultaRunId = deriveRunId(null, DEBIN_CONSULTAR_FLOW_NAME);
-    const headers = [
-      'idMensaje', 'idComprobante', 'idOperacion',
-      'creditoCuit', 'creditoCbu', 'creditoTitular',
-      'debitoCuit', 'debitoCbu', 'debitoTitular',
-      'moneda', 'importe',
-      'codigoRespuestaTransferencia', 'descripcionRespuestaTransferencia', 'realizado',
-      ...DEBIN_CONSULTA_COLUMNS, 'errorConsulta',
-    ];
-    const lines = [headers.join(',')];
-    for (const row of state.debinConsultaRows) {
-      lines.push(headers.map((h) => csvEscape(row[h])).join(','));
-    }
-    result.consultaOkFileName = await saveOutputFile(consultaRunId, 'ok', 'dbnconsulta', lines.join('\r\n'));
-  }
-
-  return result;
 }
 
 // Anexa, al log de esa corrida, quién la corrió y qué archivos quedaron
@@ -3930,6 +2752,7 @@ async function startApp() {
   if (state.currentUser.canManageProfiles) await loadProfiles();
   else state.profiles = [];
   await loadFlows();
+  await retomarCorridas();
 }
 
 (async function init() {

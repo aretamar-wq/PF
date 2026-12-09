@@ -30,6 +30,7 @@ const informePendientes = require('./lib/informePendientes');
 const sybaseClient = require('./lib/sybaseClient');
 const sistemasAbiertos = require('./lib/sistemasAbiertos');
 const pfDebitosPendientes = require('./lib/pfDebitosPendientes');
+const corridaCsv = require('./lib/corridaCsv');
 const crypto = require('crypto');
 const transfCaCc = require('./lib/transfCaCc/servicio');
 const { generarReporte: generarReporteCaCc } = require('./lib/transfCaCc/reporte');
@@ -496,6 +497,33 @@ async function handleSaveOutput(req, res, session) {
 // proceso se corta en el medio (se cierra el navegador, se cae la red, un error),
 // el archivo ok/error ya tiene todas las filas procesadas hasta ese momento. Al
 // terminar, /api/save-output lo reescribe completo con el mismo contenido.
+// Agrega una línea al archivo de salida de una corrida (lo crea con el encabezado si no
+// existe). Lo usan /api/append-output y las corridas en el servidor.
+function agregarLineaSalida(runId, variant, header, line, usuario) {
+  if (!flowEngine.RUN_ID_PATTERN.test(runId)) throw new Error('Identificador de corrida inválido.');
+  if (!line || /[\r\n]/.test(line.replace(/"[^"]*"/g, ''))) throw new Error('Línea inválida.');
+  if (!fs.existsSync(filesDir)) fs.mkdirSync(filesDir, { recursive: true });
+  const fileName = variant === 'error' ? `${runId}-error.csv` : `${runId}.csv`;
+  const filePath = path.join(filesDir, fileName);
+  if (!fs.existsSync(filePath)) {
+    fs.writeFileSync(filePath, header ? `${header}\r\n${line}` : line, 'utf8');
+    securityStore.writeSecurityLog(logsDir, `ARCHIVO DE SALIDA '${fileName}' iniciado por '${usuario}' (se completa fila por fila)`);
+  } else {
+    fs.appendFileSync(filePath, `\r\n${line}`, 'utf8');
+  }
+  return fileName;
+}
+
+// Guarda (reescribe) el archivo de salida completo de una corrida.
+function guardarArchivoSalida(runId, variant, content, usuario) {
+  if (!flowEngine.RUN_ID_PATTERN.test(runId)) throw new Error('Identificador de corrida inválido.');
+  if (!fs.existsSync(filesDir)) fs.mkdirSync(filesDir, { recursive: true });
+  const fileName = variant === 'error' ? `${runId}-error.csv` : `${runId}.csv`;
+  fs.writeFileSync(path.join(filesDir, fileName), content, 'utf8');
+  securityStore.writeSecurityLog(logsDir, `ARCHIVO DE SALIDA '${fileName}' guardado por '${usuario}'`);
+  return fileName;
+}
+
 async function handleAppendOutput(req, res, session) {
   const payload = await readJsonBody(req);
   const runId = String(payload.runId || '');
@@ -1798,6 +1826,24 @@ async function handleCheckOperations(req, res, session) {
   writeJsonResponse(res, 200, { duplicates });
 }
 
+function normalizarOperacionPf(op) {
+  return {
+    cuit: String(op.cuit),
+    numeroComprobante: String(op.numeroComprobante),
+    idMensaje: String(op.idMensaje),
+    cajaAhorro: op.cajaAhorro != null ? String(op.cajaAhorro) : '',
+    importeNeto: op.importeNeto != null ? String(op.importeNeto) : '',
+    fechaVencimiento: op.fechaVencimiento != null ? String(op.fechaVencimiento) : '',
+    tipoCircuito: op.tipoCircuito != null ? String(op.tipoCircuito) : '',
+    pfPagado: !!op.pfPagado,
+    apellidoNombre: op.apellidoNombre != null ? String(op.apellidoNombre) : '',
+    monto: op.monto != null ? String(op.monto) : '',
+    plazo: op.plazo != null ? String(op.plazo) : '',
+    operacion: op.operacion != null ? String(op.operacion) : '',
+    tna: op.tna != null ? String(op.tna) : '',
+  };
+}
+
 async function handleRegisterOperations(req, res, session) {
   const payload = await readJsonBody(req);
   const operations = (payload.operations || []).map((op) => ({
@@ -1918,6 +1964,176 @@ async function handlePfDebitosPendientesPost(req, res, session) {
   }
 }
 
+// --- Corridas de archivo en el servidor ------------------------------------------
+// "Alta de Plazo Fijos - File" y "Transferencia DEBIN - File" se procesan acá, en
+// segundo plano (ver lib/corridaCsv.js): la pantalla sube el archivo, recibe un id y
+// consulta el avance. Un refresco o cerrar la pestaña no corta la corrida. Las
+// corridas viven en memoria: un reinicio del servicio corta la que esté en curso (lo
+// ya hecho queda registrado fila por fila, así que volver a subir el archivo saltea
+// esas filas).
+const corridas = new Map();
+let corridaSeq = 0;
+const CORRIDA_RETENCION_MS = 24 * 60 * 60 * 1000;
+
+function crearDependenciasCorrida(c, perfil, parametria) {
+  const flows = flowStore.getFlows(flowsDir);
+  const flowPorNombre = (nombre) => {
+    const f = flows.find((x) => x.name === nombre);
+    if (!f) throw new Error(`Flow '${nombre}' no encontrado.`);
+    return f;
+  };
+  const querySybase = (sql) => sybaseClient.querySybase(parametria.sybase, sql);
+  return {
+    runFlow: async (nombre, inputs, runLogFileName) => {
+      const flowObj = flowPorNombre(nombre);
+      const valores = {};
+      for (const [k, v] of Object.entries(inputs || {})) valores[k] = String(v);
+      const { log, runLogFileName: usado } = await flowEngine.invokeFlow(perfil, flowObj, valores, logsDir, parametria, runLogFileName, c.usuario);
+      const ok = log.filter((e) => e.status === 'Success').length;
+      securityStore.writeSecurityLog(
+        logsDir,
+        `EJECUCIÓN flow='${flowObj.name}' perfil='${perfil.name}' usuario='${c.usuario}' rol='${c.rol}' pasos_ok=${ok} pasos_error=${log.length - ok} (corrida ${c.id})`
+      );
+      return { log, runLogFileName: usado };
+    },
+    sistemasAbiertos: () => sistemasAbiertos.consultar(querySybase),
+    debitosPendientes: async (cuentas) => {
+      const r = await pfDebitosPendientes.comparar({ rootDir, querySybase, cuentas });
+      securityStore.writeSecurityLog(
+        logsDir,
+        `ALTA PF: débitos pendientes consultados por '${c.usuario}': ${r.pendientesSybase} en Sybase, ${Object.keys(r.porCuenta).length} de ${r.cuentasArchivo} Caja(s) de Ahorro del archivo con pendientes (corrida ${c.id})`
+      );
+      return r;
+    },
+    duplicadosPf: async (ops) => {
+      const dup = await processedOperationsStore.findDuplicateOperations(rootDir, ops);
+      if (dup.length > 0) {
+        securityStore.writeSecurityLog(logsDir, `OPERACIONES DUPLICADAS DETECTADAS: ${dup.length} por '${c.usuario}' (bloqueadas, no se ejecutan) -> ${dup.map((x) => `cuit='${x.cuit}' comprobante='${x.numeroComprobante}'`).join('; ')}`);
+      }
+      return dup;
+    },
+    duplicadosDebin: async (trans) => {
+      const dup = await debinOutputStore.findTransferenciasRealizadas(rootDir, trans);
+      if (dup.length > 0) {
+        securityStore.writeSecurityLog(logsDir, `TRANSFERENCIAS DUPLICADAS DETECTADAS: ${dup.length} por '${c.usuario}' (bloqueadas, no se ejecutan) -> ${dup.map((x) => `cuit='${x.debitoCuit}' comprobante='${x.idComprobante}'`).join('; ')}`);
+      }
+      return dup;
+    },
+    limitesDebin: (cuits) => calcularLimitesDebin(cuits),
+    registrarOperaciones: async (ops) => {
+      const operations = ops.map(normalizarOperacionPf);
+      await processedOperationsStore.addProcessedOperations(rootDir, operations, c.usuario);
+      securityStore.writeSecurityLog(logsDir, `OPERACIONES REGISTRADAS: ${operations.length} por '${c.usuario}' (antiduplicado, corrida ${c.id})`);
+    },
+    registrarDbnConsulta: (rows) => debinOutputStore.upsertDbnConsultaRecords(rootDir, rows, c.usuario),
+    appendOutput: async (runId, variant, header, line) => agregarLineaSalida(runId, variant, header, line, c.usuario),
+    guardarOutput: async (runId, variant, content) => guardarArchivoSalida(runId, variant, content, c.usuario),
+    registrarDbnConsultaArchivo: (content) => debinOutputStore.addDbnConsultaRows(rootDir, content, c.usuario),
+    appendRunSummary: async (runLogFileName, summary) => flowEngine.appendRunSummary(logsDir, runLogFileName, summary),
+    nuevoRunLogFileName: (flowObj) => flowEngine.generateRunLogFileName(flowObj),
+    nuevoRunId: (flowName) => flowEngine.generateRunId({ name: flowName }),
+  };
+}
+
+// Lo que ve la pantalla de una corrida (sin el contenido del archivo). "desde": a
+// partir de qué entrada del log mandar (para no reenviar todo en cada consulta).
+function vistaCorrida(c, desde = null) {
+  const vista = {
+    id: c.id, flowName: c.flow.name, usuario: c.usuario, fileName: c.fileName, estado: c.estado,
+    iniciada: c.iniciada, finalizada: c.finalizada || null, total: c.total || 0, procesadas: c.procesadas || 0,
+    filasOk: c.filasOk || 0, filasError: c.filasError || 0, texto: c.texto || '', avisos: c.avisos || [],
+    stepCounts: c.stepCounts || null, contraasientoCounts: c.contraasientoCounts || null,
+    archivos: c.archivos || null, logFileName: c.logFileName || null, logTotal: (c.log || []).length,
+  };
+  if (desde != null) vista.log = (c.log || []).slice(Math.max(0, desde));
+  return vista;
+}
+
+function limpiarCorridasViejas() {
+  const limite = Date.now() - CORRIDA_RETENCION_MS;
+  for (const [id, c] of corridas) {
+    if (c.estado !== 'en_curso' && (c.finalizada || 0) < limite) corridas.delete(id);
+  }
+}
+
+async function handleCorridasPost(req, res, session) {
+  if (!securityStore.testRoleCanRunFlow(session.role)) {
+    writeJsonResponse(res, 403, { error: `Tu rol ('${session.role}') no tiene permiso para ejecutar flows.` });
+    return;
+  }
+  const payload = await readJsonBody(req);
+  const flows = flowStore.getFlows(flowsDir);
+  const flow = flows.find((f) => f.name === payload.flowName) || null;
+  if (!flow || !corridaCsv.FLOWS_SERVIDOR.includes(flow.name)) {
+    writeJsonResponse(res, 400, { error: `El flow '${payload.flowName}' no se procesa como corrida en el servidor.` });
+    return;
+  }
+  const profiles = await profileStore.getProfiles(rootDir);
+  const eligePerfil = securityStore.testRoleCanManageProfiles(session.role);
+  const perfil = eligePerfil ? profiles.find((p) => p.name === payload.profileName) || null : perfilPredeterminado(profiles);
+  if (!perfil) {
+    writeJsonResponse(res, 400, { error: eligePerfil ? `Perfil '${payload.profileName}' no encontrado.` : 'No hay un perfil de conexión predeterminado: pedile al administrador que marque uno.' });
+    return;
+  }
+  const csvText = String(payload.csvText || '');
+  if (!csvText.trim()) {
+    writeJsonResponse(res, 400, { error: 'El archivo está vacío.' });
+    return;
+  }
+  // Una sola corrida a la vez por flow: dos corridas simultáneas del mismo archivo
+  // pasarían las dos el control de duplicados antes de registrar nada.
+  const enCurso = [...corridas.values()].find((x) => x.estado === 'en_curso' && x.flow.name === flow.name);
+  if (enCurso) {
+    writeJsonResponse(res, 409, { error: `Ya hay una corrida de '${flow.name}' en curso (usuario ${enCurso.usuario}, archivo ${enCurso.fileName || 'sin nombre'}, fila ${enCurso.procesadas || 0} de ${enCurso.total || '?'}). Esperá a que termine.`, corrida: vistaCorrida(enCurso) });
+    return;
+  }
+  limpiarCorridasViejas();
+  const parametria = await parametriaStore.getParametria(rootDir);
+  corridaSeq = (corridaSeq + 1) % 100000;
+  const c = {
+    id: `${Date.now()}-${corridaSeq}`, flow, usuario: session.username, rol: session.role,
+    fileName: String(payload.fileName || '').slice(0, 255), csvText, estado: 'en_curso',
+    iniciada: Date.now(), texto: 'Iniciando...', log: [], avisos: [],
+  };
+  corridas.set(c.id, c);
+  securityStore.writeSecurityLog(logsDir, `CORRIDA ${c.id} iniciada por '${c.usuario}': flow='${flow.name}' archivo='${c.fileName}' perfil='${perfil.name}'`);
+  corridaCsv
+    .ejecutar(c, crearDependenciasCorrida(c, perfil, parametria))
+    .catch((err) => {
+      c.estado = 'error';
+      c.finalizada = Date.now();
+      c.texto = `La corrida se cortó por un error: ${err.message}`;
+    })
+    .finally(() => {
+      c.csvText = null;
+      securityStore.writeSecurityLog(logsDir, `CORRIDA ${c.id} ${c.estado} (${c.procesadas || 0} de ${c.total || 0} filas): ${c.texto}`);
+    });
+  writeJsonResponse(res, 200, vistaCorrida(c, 0));
+}
+
+// GET /api/corridas: las corridas en curso y las terminadas en las últimas 24 h.
+// GET /api/corridas?id=X&desde=N: una corrida, con el log desde la entrada N.
+function handleCorridasGet(parsedUrl, res, session) {
+  if (!securityStore.testRoleCanRunFlow(session.role)) {
+    writeJsonResponse(res, 403, { error: `Tu rol ('${session.role}') no tiene permiso para ejecutar flows.` });
+    return;
+  }
+  const id = parsedUrl.searchParams.get('id');
+  if (id) {
+    const c = corridas.get(id);
+    if (!c) {
+      writeJsonResponse(res, 404, { error: 'Corrida no encontrada (puede haberse reiniciado el servicio).' });
+      return;
+    }
+    const desde = Number(parsedUrl.searchParams.get('desde'));
+    writeJsonResponse(res, 200, vistaCorrida(c, Number.isFinite(desde) ? desde : 0));
+    return;
+  }
+  limpiarCorridasViejas();
+  const lista = [...corridas.values()].sort((a, b) => b.iniciada - a.iniciada).map((c) => vistaCorrida(c));
+  writeJsonResponse(res, 200, { corridas: lista });
+}
+
 async function handleSistemasAbiertosGet(res, session) {
   if (!securityStore.testRoleCanRunFlow(session.role)) {
     writeJsonResponse(res, 403, { error: `Tu rol ('${session.role}') no tiene permiso para ejecutar flows.` });
@@ -1997,6 +2213,12 @@ async function handleTransferenciasLimiteGet(parsedUrl, res, session) {
     .map((c) => c.trim())
     .filter(Boolean);
 
+  writeJsonResponse(res, 200, await calcularLimitesDebin(cuits));
+}
+
+// Límites diarios de Parametría y cuánto transfirió hoy cada CUIT origen, por moneda y
+// destinatario (lo usan /api/transferencias-limite y las corridas en el servidor).
+async function calcularLimitesDebin(cuits) {
   // 4 límites totalmente independientes (moneda × destinatario, ver
   // Parametría > "Límite diario de transferencias"): vacío/0/no numérico =
   // sin límite para esa combinación, no bloquea nada ahí.
@@ -2024,8 +2246,7 @@ async function handleTransferenciasLimiteGet(parsedUrl, res, session) {
       },
     };
   }
-
-  writeJsonResponse(res, 200, { limites, acumulado });
+  return { limites, acumulado };
 }
 
 // Se llama al final de una corrida de "Pago de Plazo Fijos", solo con las
@@ -2229,6 +2450,8 @@ async function handleRequest(req, res) {
     if (method === 'GET' && pathname === '/api/plazos-fijos-a-pagar') return void (await handlePlazosFijosAPagarGet(res, session));
     if (method === 'GET' && pathname === '/api/sistemas-abiertos') return void (await handleSistemasAbiertosGet(res, session));
     if (method === 'POST' && pathname === '/api/plazos-fijos/debitos-pendientes') return void (await handlePfDebitosPendientesPost(req, res, session));
+    if (method === 'POST' && pathname === '/api/corridas') return void (await handleCorridasPost(req, res, session));
+    if (method === 'GET' && pathname === '/api/corridas') return void handleCorridasGet(parsedUrl, res, session);
     if (method === 'GET' && pathname === '/api/transferencias-limite') return void (await handleTransferenciasLimiteGet(parsedUrl, res, session));
     if (method === 'POST' && pathname === '/api/plazos-fijos-pagados') return void (await handlePlazosFijosPagadosPost(req, res, session));
     if (method === 'GET' && pathname === '/api/parametria') return void (await handleParametriaGet(res, session));
