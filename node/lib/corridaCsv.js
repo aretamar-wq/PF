@@ -303,7 +303,7 @@ async function ejecutar(c, d) {
       const nombres = [saved.ok, saved.error, saved.consulta].filter(Boolean);
       if (nombres.length > 0) guardados = ` Guardado en files/: ${nombres.join(', ')}.`;
       if (runLogFileName) {
-        const pasosOk = pfDetailRows.filter((r) => r.realizado === 's').length + debinDetailRows.filter((r) => r.realizado === 's').length;
+        const pasosOk = pfDetailRows.filter((r) => r.realizado === 's' && !r.repetida).length + debinDetailRows.filter((r) => r.realizado === 's').length;
         await d.appendRunSummary(runLogFileName, {
           flowName: flow.name, username: c.usuario, okFileName: saved.consulta || saved.ok, errorFileName: saved.error, pasosOk, pasosError: errorRows.length,
         });
@@ -338,17 +338,18 @@ async function ejecutar(c, d) {
       }
     }
 
-    // Antiduplicado: lo que ya se procesó antes se bloquea sin llamar al banco.
-    let duplicateOps = new Set();
+    // Antiduplicado: lo que ya se procesó antes se bloquea sin llamar al banco, y en el
+    // archivo de salida se informa con el resultado de la operación original.
+    let duplicateOps = new Map();
     if (esPf || esDebin) {
       texto('Verificando operaciones ya procesadas...');
       try {
         if (esPf) {
           const dup = await d.duplicadosPf(rows.map((row) => ({ cuit: (row[0] || '').trim(), numeroComprobante: (row[4] || '').trim() })));
-          duplicateOps = new Set(dup.map((x) => `${x.cuit}|${x.numeroComprobante}`));
+          duplicateOps = new Map(dup.map((x) => [`${x.cuit}|${x.numeroComprobante}`, x]));
         } else {
           const dup = await d.duplicadosDebin(rows.map((row) => ({ debitoCuit: (row[3] || '').trim(), idComprobante: (row[6] || '').trim() })));
-          duplicateOps = new Set(dup.map((x) => `${x.debitoCuit}|${x.idComprobante}`));
+          duplicateOps = new Map(dup.map((x) => [`${x.debitoCuit}|${x.idComprobante}`, x]));
         }
       } catch (err) {
         terminar('rechazada', `No se pudo verificar operaciones duplicadas, no se procesó el archivo por seguridad: ${err.message}`);
@@ -404,6 +405,12 @@ async function ejecutar(c, d) {
       }
     }
 
+    // Operaciones hechas en esta misma corrida (clave -> resultado): una fila repetida
+    // dentro del archivo no se vuelve a ejecutar y se informa con el resultado de la
+    // primera.
+    const hechasEnArchivo = new Map();
+    const debinRepetidas = []; // { idMensajeOriginal } — se completan con la consulta final
+    c.duplicadas = 0;
     const startedAt = ahora();
     for (let i = 0; i < rows.length; i++) {
       const rowNumber = i + 1;
@@ -421,6 +428,33 @@ async function ejecutar(c, d) {
       let rowEntries;
       let stepEntries = null;
       let expectedStepIndices = flow.steps.map((_, idx) => idx);
+
+      // Fila repetida (ya procesada antes o más arriba en este archivo): no se ejecuta y
+      // en el archivo de salida va el resultado de la operación original.
+      if (row.length === flow.inputs.length && (esPf || esDebin)) {
+        const clave = esPf ? `${(row[0] || '').trim()}|${(row[4] || '').trim()}` : `${(row[3] || '').trim()}|${(row[6] || '').trim()}`;
+        const enBase = duplicateOps.get(clave);
+        const enArchivo = hechasEnArchivo.get(clave);
+        if (enBase || enArchivo) {
+          const donde = enArchivo
+            ? 'más arriba en este mismo archivo'
+            : `antes${enBase.processedAt || enBase.ejecutadoEn ? ` (${String(enBase.processedAt || enBase.ejecutadoEn).slice(0, 19)}${enBase.processedBy ? `, ${enBase.processedBy}` : ''})` : ''}`;
+          const que = esPf ? `Esta operación (CUIT ${row[0]}, comprobante ${row[4]})` : `Esta transferencia (CUIT origen ${row[3]}, comprobante ${row[6]})`;
+          const aviso = `${que} ya se procesó ${donde}: no se vuelve a ejecutar y en el archivo de salida va el resultado original.`;
+          if (esPf) {
+            pfDetailRows.push({ ...(enArchivo || resultadoPfOriginal(row, enBase)), repetida: true });
+          } else if (enArchivo) {
+            debinRepetidas.push({ idMensajeOriginal: enArchivo });
+          } else if (enBase.original) {
+            debinConsultaRows.push({ ...vacioConsulta(), ...enBase.original });
+          }
+          c.duplicadas++;
+          agregarLog([{ name: `Fila ${rowNumber} — Repetida`, status: 'Repetida', requestSummary: null, responseSummary: null, httpStatusCode: null, durationMs: 0, errorMessage: aviso }]);
+          c.procesadas = rowNumber;
+          await flushIncremental();
+          continue;
+        }
+      }
 
       if (row.length !== flow.inputs.length) {
         rowEntries = [entradaError(`Fila ${rowNumber}`, `La fila tiene ${row.length} columna(s), se esperaban ${flow.inputs.length}.`)];
@@ -478,16 +512,7 @@ async function ejecutar(c, d) {
           }
         }
 
-        let duplicateError = null;
-        if (esPf) {
-          if (duplicateOps.has(`${(row[0] || '').trim()}|${(row[4] || '').trim()}`)) {
-            duplicateError = `Esta operación (CUIT ${row[0]}, comprobante ${row[4]}) ya fue procesada antes — se bloquea para evitar una operación bancaria duplicada.`;
-          }
-        } else if (esDebin) {
-          if (duplicateOps.has(`${(row[3] || '').trim()}|${(row[6] || '').trim()}`)) {
-            duplicateError = `Esta transferencia (CUIT origen ${row[3]}, comprobante ${row[6]}) ya se realizó antes — se bloquea para evitar una transferencia duplicada.`;
-          }
-        }
+        const duplicateError = null; // las repetidas se resuelven antes (ver arriba)
 
         let accountLookupError = null;
         if (!duplicateError && esPf) {
@@ -570,13 +595,15 @@ async function ejecutar(c, d) {
             const interes = output.find((item) => item.funcion === 3);
             const otros = output.filter((item) => item.funcion !== 1 && item.funcion !== 3);
             const first = output[0];
-            pfDetailRows.push({
+            const detalle = {
               numeroComprobante: row[4], cuit: row[0], apellidoNombre: row[1],
               operacion: first.operacion, vencimiento: first.vencimiento, tem: first.tem, tna: first.tna, importeNeto: first.importeNeto,
               montoCapital: capital ? capital.monto : '', montoInteres: interes ? interes.monto : '',
               otros: otros.length > 0 ? otros.map((item) => `función ${item.funcion}: ${item.monto} (${item.accesorio})`).join(' | ') : '',
               idMensaje: rowIdMensaje, realizado: 's',
-            });
+            };
+            pfDetailRows.push(detalle);
+            hechasEnArchivo.set(`${(row[0] || '').trim()}|${(row[4] || '').trim()}`, detalle);
             const rowCuit = (row[0] || '').trim();
             const rowAccounts = accountsByCuit ? accountsByCuit.get(rowCuit) : null;
             // La cuenta de PF recién creada se usa en las filas siguientes del mismo CUIT.
@@ -589,6 +616,7 @@ async function ejecutar(c, d) {
               fechaVencimiento: first.vencimiento, tipoCircuito: (row[row.length - 1] || '').trim(), pfPagado: false,
               apellidoNombre: (row[1] || '').trim(), monto: (row[2] || '').trim(), plazo: (row[3] || '').trim(),
               operacion: first.operacion, tna: first.tna,
+              tem: first.tem, montoCapital: detalle.montoCapital, montoInteres: detalle.montoInteres, otros: detalle.otros,
             };
             successfulOperations.push(operationRecord);
             try {
@@ -620,6 +648,7 @@ async function ejecutar(c, d) {
               codigoRespuesta: val(respuesta.codigo), descripcionRespuesta: val(respuesta.descripcion), idRespuesta: val(respuesta.id),
               idMensaje: rowIdMensaje, realizado: 's',
             });
+            hechasEnArchivo.set(`${(row[3] || '').trim()}|${(row[6] || '').trim()}`, rowIdMensaje);
             if (transferidoHoyPorCuit) {
               const creditoCuit = (row[0] || '').trim();
               const debitoCuit = (row[3] || '').trim();
@@ -692,7 +721,7 @@ async function ejecutar(c, d) {
 
       agregarLog(rowEntries.map((entry) => ({ ...entry, name: `Fila ${rowNumber} — ${entry.name}` })));
       c.procesadas = rowNumber;
-      c.filasOk = pfDetailRows.filter((r) => r.realizado === 's').length + debinDetailRows.filter((r) => r.realizado === 's').length;
+      c.filasOk = pfDetailRows.filter((r) => r.realizado === 's' && !r.repetida).length + debinDetailRows.filter((r) => r.realizado === 's').length;
       c.filasError = errorRows.length;
       await flushIncremental();
     }
@@ -765,6 +794,10 @@ async function ejecutar(c, d) {
         debinConsultaRows.push(consultaRow);
         await registrarConsulta(consultaRow);
       }
+      for (const rep of debinRepetidas) {
+        const original = debinConsultaRows.find((x) => x.idMensaje === rep.idMensajeOriginal);
+        if (original) debinConsultaRows.push({ ...original });
+      }
       c.filasOk = debinDetailRows.filter((r) => r.realizado === 's').length;
     }
 
@@ -773,6 +806,27 @@ async function ejecutar(c, d) {
     await cerrarConArchivos('error', `La corrida se cortó por un error: ${err.message}.`);
   }
   return c;
+
+  function vacioConsulta() {
+    const fila = {};
+    for (const h of DEBIN_CONSULTA_HEADERS) fila[h] = '';
+    return fila;
+  }
+
+  // Resultado de un alta ya registrada (operaciones_procesadas), en el formato de la fila
+  // del archivo OK. Capital e interés, si el registro es anterior a guardarlos, salen
+  // del monto pedido y del importe neto.
+  function resultadoPfOriginal(row, o) {
+    const neto = Number(o.importeNeto);
+    const monto = Number(o.monto);
+    const interes = o.montoInteres || (Number.isFinite(neto) && Number.isFinite(monto) && o.importeNeto !== '' && o.monto !== '' ? String(Math.round((neto - monto) * 100) / 100) : '');
+    return {
+      numeroComprobante: row[4], cuit: row[0], apellidoNombre: row[1],
+      operacion: o.operacion || '', vencimiento: o.fechaVencimiento || '', tem: o.tem || '', tna: o.tna || '', importeNeto: o.importeNeto || '',
+      montoCapital: o.montoCapital || o.monto || '', montoInteres: interes, otros: o.otros || '',
+      idMensaje: o.idMensaje || '', realizado: 's',
+    };
+  }
 
   async function registrarConsulta(row) {
     try {
