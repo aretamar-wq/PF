@@ -250,6 +250,12 @@ ALTER TABLE operaciones_procesadas ADD COLUMN IF NOT EXISTS monto VARCHAR(50) NO
 ALTER TABLE operaciones_procesadas ADD COLUMN IF NOT EXISTS plazo VARCHAR(10) NOT NULL DEFAULT '';
 ALTER TABLE operaciones_procesadas ADD COLUMN IF NOT EXISTS operacion VARCHAR(50) NOT NULL DEFAULT '';
 ALTER TABLE operaciones_procesadas ADD COLUMN IF NOT EXISTS tna VARCHAR(50) NOT NULL DEFAULT '';
+-- Detalle del alta (TEM, capital, interés y otros conceptos) tal como lo devolvió el
+-- banco: para informar el resultado original cuando una fila se repite.
+ALTER TABLE operaciones_procesadas ADD COLUMN IF NOT EXISTS tem VARCHAR(50) NOT NULL DEFAULT '';
+ALTER TABLE operaciones_procesadas ADD COLUMN IF NOT EXISTS monto_capital VARCHAR(50) NOT NULL DEFAULT '';
+ALTER TABLE operaciones_procesadas ADD COLUMN IF NOT EXISTS monto_interes VARCHAR(50) NOT NULL DEFAULT '';
+ALTER TABLE operaciones_procesadas ADD COLUMN IF NOT EXISTS otros VARCHAR(500) NOT NULL DEFAULT '';
 -- Cuándo, quién y con qué IdMensaje se pagó el plazo fijo ("Pago de Plazo
 -- Fijos", ver markOperationsPaid) — para la conciliación diaria de pagos.
 -- NULL/vacío en los pagados antes de existir estas columnas.

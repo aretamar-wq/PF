@@ -133,3 +133,47 @@ test('corrida de DEBIN en el servidor: transfiere, consulta el estado y registra
 test('parseCsvText: comillas, BOM y líneas vacías', () => {
   assert.deepStrictEqual(corridaCsv.parseCsvText('﻿a,b\r\n\r\n1,"X, Y"\n'), [['a', 'b'], ['1', 'X, Y']]);
 });
+
+test('filas repetidas (en la base o en el mismo archivo): no se ejecutan y salen con el resultado original', async () => {
+  const r = deps({
+    debitosPendientes: async () => ({ porCuenta: {} }),
+    duplicadosPf: async () => [{
+      cuit: '20000000002', numeroComprobante: '102', processedAt: '2026-12-01 10:00:00', processedBy: 'otro',
+      idMensaje: 'PFC20261201100000000', operacion: '4444', fechaVencimiento: '31/12/2026', importeNeto: '1019.73', monto: '1000', tna: '24',
+      tem: '', montoCapital: '', montoInteres: '', otros: '',
+    }],
+  });
+  const csv = [
+    'cuit,nombre,monto,plazo,comprobante,circuito',
+    '20000000001,"PEREZ, JUAN",1000,30,101,0',
+    '20000000002,"GOMEZ, ANA",1000,30,102,0', // ya procesada antes
+    '20000000001,"PEREZ, JUAN",1000,30,101,0', // repetida en el archivo
+  ].join('\n');
+  const c = await corridaCsv.ejecutar(corrida(FLOW_PF, csv), r.d);
+  assert.strictEqual(c.estado, 'terminada');
+  assert.deepStrictEqual([c.filasOk, c.filasError, c.duplicadas], [1, 0, 2]);
+  // Solo la primera fila llega al banco y se registra.
+  assert.deepStrictEqual(r.llamadas.filter((x) => x.nombre !== 'Recupera cuentas (SQL)').map((x) => x.inputs.numeroComprobante), ['101']);
+  assert.deepStrictEqual(r.registradas.map((o) => [o.numeroComprobante, o.tem, o.montoCapital, o.montoInteres]), [['101', 1.97, 1000, 19.73]]);
+  assert.strictEqual(r.lineas.error.length, 0);
+  const [original, deBase, deArchivo] = r.lineas.ok;
+  assert.match(deBase, /^102,20000000002,"GOMEZ, ANA",4444,31\/12\/2026,,24,1019\.73,1000,19\.73,,PFC20261201100000000,s$/);
+  assert.strictEqual(deArchivo, original); // mismo resultado e IdMensaje que la primera
+});
+
+test('DEBIN repetida en el mismo archivo: una sola transferencia y la fila de salida copia la original', async () => {
+  const r = deps({
+    duplicadosDebin: async () => [{ debitoCuit: '20000000009', idComprobante: 'C0', original: { idMensaje: 'PFCVIEJO', idComprobante: 'C0', realizado: 's', estadoCodigo: 'ACREDITADO' } }],
+  });
+  const fila = (comp) => `20000000001,${'1'.repeat(22)},DESTINO,20000000009,${'2'.repeat(22)},ORIGEN,${comp},032,100`;
+  const csv = ['h1,h2,h3,h4,h5,h6,h7,h8,h9', fila('C1'), fila('C0'), fila('C1')].join('\n');
+  const c = await corridaCsv.ejecutar(corrida(FLOW_DEBIN, csv), r.d);
+  assert.strictEqual(c.duplicadas, 2);
+  assert.deepStrictEqual(r.llamadas.map((x) => x.nombre), ['Transferencia DEBIN - File', 'Consulta DEBIN (solo)']);
+  const archivo = r.archivos['091220260624280884-consulta-debin-solo.csv'].split('\r\n');
+  assert.strictEqual(archivo.length, 4); // encabezado + original de la base + C1 + su repetida
+  assert.match(archivo[1], /^PFCVIEJO,C0,/);
+  assert.strictEqual(archivo[2], archivo[3]);
+  // La repetida no se registra de nuevo en dbn_consulta.
+  assert.deepStrictEqual(r.consultas.map((x) => x.idComprobante), ['C1', 'C1']);
+});

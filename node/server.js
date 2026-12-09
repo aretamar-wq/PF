@@ -1841,6 +1841,10 @@ function normalizarOperacionPf(op) {
     plazo: op.plazo != null ? String(op.plazo) : '',
     operacion: op.operacion != null ? String(op.operacion) : '',
     tna: op.tna != null ? String(op.tna) : '',
+    tem: op.tem != null ? String(op.tem) : '',
+    montoCapital: op.montoCapital != null ? String(op.montoCapital) : '',
+    montoInteres: op.montoInteres != null ? String(op.montoInteres) : '',
+    otros: op.otros != null ? String(op.otros) : '',
   };
 }
 
@@ -2041,7 +2045,7 @@ function vistaCorrida(c, desde = null) {
   const vista = {
     id: c.id, flowName: c.flow.name, usuario: c.usuario, fileName: c.fileName, estado: c.estado,
     iniciada: c.iniciada, finalizada: c.finalizada || null, total: c.total || 0, procesadas: c.procesadas || 0,
-    filasOk: c.filasOk || 0, filasError: c.filasError || 0, texto: c.texto || '', avisos: c.avisos || [],
+    filasOk: c.filasOk || 0, filasError: c.filasError || 0, duplicadas: c.duplicadas || 0, texto: c.texto || '', avisos: c.avisos || [],
     stepCounts: c.stepCounts || null, contraasientoCounts: c.contraasientoCounts || null,
     archivos: c.archivos || null, logFileName: c.logFileName || null, logTotal: (c.log || []).length,
   };

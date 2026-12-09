@@ -862,9 +862,10 @@ function pintarCorrida(c, error) {
   const quien = state.currentUser && c.usuario !== state.currentUser.username ? ` Iniciada por ${c.usuario}.` : '';
   const archivo = c.fileName ? ` Archivo: ${c.fileName}.` : '';
   const avisos = (c.avisos || []).length ? ` ${c.avisos.join(' ')}` : '';
+  const repetidas = c.duplicadas ? ` ${c.duplicadas} fila(s) repetida(s): no se volvieron a ejecutar y en el archivo de salida figuran con el resultado original.` : '';
   progressEl.textContent = enCurso
     ? `${c.texto}${archivo}${quien} La corrida sigue en el servidor aunque refresques o cierres esta pantalla.`
-    : `${c.texto}${archivo}${quien}${avisos}`;
+    : `${c.texto}${archivo}${quien}${repetidas}${avisos}`;
   if (c.stepCounts) renderCsvSummary(state.selectedFlow, c.total, c.stepCounts, c.contraasientoCounts);
   if (enCurso) runBtn.disabled = true;
   else updateRunButtonState();
