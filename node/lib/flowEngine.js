@@ -908,6 +908,8 @@ async function testTokenAcquisition(profileObj) {
 
 module.exports = {
   invokeFlow,
+  generateRunId,
+  generateRunLogFileName,
   testTokenAcquisition,
   testSybaseConnection,
   appendRunSummary,
