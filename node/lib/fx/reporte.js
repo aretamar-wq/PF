@@ -151,6 +151,7 @@ function generarReporte({ datos, dia, usuario, ahora = new Date() }) {
       ['FAILED o en revisión con movimientos en IBS', fmtNum(bs.noCompletadasEnIbs), `de ${fmtNum(bs.failed + bs.revision)} no COMPLETED`, est.noCompletadas],
       ['Movimientos de IBS sin orden en BankService', fmtNum(ind.sinOrden.comprobantes), `${fmtNum(ind.sinOrden.n)} movimiento(s) · ${dinero('ARS', ind.sinOrden.ARS)} · ${dinero('USD', ind.sinOrden.USD)}`, est.sinOrden],
       ['Movimientos manuales', fmtNum(ind.manuales), 'de usuarios que no son de proceso, sin orden en BankService'],
+      ...(ind.deBank && ind.deBank.comprobantes ? [['Órdenes BANK con movimientos 25001-25012', fmtNum(ind.deBank.comprobantes), `${fmtNum(ind.deBank.n)} movimiento(s)`, est.deBank]] : []),
     ], 3);
   }
 
@@ -167,7 +168,7 @@ function generarReporte({ datos, dia, usuario, ahora = new Date() }) {
       return [`${cod} ${nombre} · ${mon === 'USD' ? 'USD' : 'pesos'}`, fmtNum(x.n), dinero(mon, x.importe), color || ''];
     };
     grilla([
-      ['Órdenes COMPLETED en BankService', fmtNum(bs.completadas), 'sin movimientos 25001-25012'],
+      ['Órdenes COMPLETED en BankService', fmtNum(bs.completadas), 'fondeadas por el banco (BANK)'],
       ['Importe en pesos', dinero('ARS', bs.ars), ''],
       ['Importe en USD', dinero('USD', bs.usd), ''],
       ['Tipo de cambio promedio', bs.usd ? dinero('ARS', Math.round((bs.ars / bs.usd) * 100)) : '—', 'pesos / USD'],

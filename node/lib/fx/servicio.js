@@ -110,7 +110,7 @@ async function cargar(rootDir, archivos, usuario, ahora) {
   return resultados;
 }
 
-const COLS = 'id, comprobante, ticket, status, side, ars, usd, creada, fecha_operacion, customer_cuit, customer_nombre, fail_reason';
+const COLS = 'id, comprobante, ticket, status, side, ars, usd, creada, fecha_operacion, customer_cuit, customer_nombre, funded_by, fail_reason';
 
 // Concilia un día (desde, hasta exclusiva).
 async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriados }) {

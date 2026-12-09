@@ -490,6 +490,7 @@ CREATE TABLE IF NOT EXISTS fx_ordenes (
   customer_cuit VARCHAR(20) NOT NULL DEFAULT '',
   fail_reason VARCHAR(500) NOT NULL DEFAULT '',
   failure_category VARCHAR(50) NOT NULL DEFAULT '',
+  funded_by VARCHAR(20) NOT NULL DEFAULT '',
   carga_id BIGINT UNSIGNED NOT NULL,
   cargado_en DATETIME NOT NULL,
   PRIMARY KEY (id),
@@ -510,6 +511,9 @@ CREATE TABLE IF NOT EXISTS fx_auditoria (
 
 -- Nombre del cliente (customerFullName), para mostrarlo en las excepciones.
 ALTER TABLE fx_ordenes ADD COLUMN IF NOT EXISTS customer_nombre VARCHAR(255) NOT NULL DEFAULT '' AFTER customer_cuit;
+-- Quién fondea la orden (fundedBy de BankService): TENANT se concilia contra los
+-- movimientos 25001-25012 y BANK contra 25034/25035.
+ALTER TABLE fx_ordenes ADD COLUMN IF NOT EXISTS funded_by VARCHAR(20) NOT NULL DEFAULT '' AFTER customer_nombre;
 
 -- Resultado de cada día conciliado (uno por día y lado: BUY / SELL); se pisa al reconciliar.
 CREATE TABLE IF NOT EXISTS fx_dias (

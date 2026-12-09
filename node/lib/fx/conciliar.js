@@ -29,10 +29,11 @@ const TIPOS = {
   EXTRA_DUPLICADO: 'Más de un 25034 o 25035',
   EXTRA_CUENTA: '25034/25035 fuera de la Caja de Ahorro',
   EXTRA_DOBLE: 'Orden con movimientos de compra/venta y 25034/25035',
+  FONDEO_BANK_CON_MOV: 'Orden BANK con movimientos 25001-25012',
   MANUAL: 'Movimiento manual',
 };
 // Rojas (diferencias) y amarillas (pendientes / a revisar); el resto es informativo.
-const ROJAS = [TIPOS.EXTRA_SIN_OPERACION, TIPOS.EXTRA_FALTA, TIPOS.EXTRA_IMPORTE, TIPOS.EXTRA_MONEDA, TIPOS.EXTRA_DUPLICADO, TIPOS.EXTRA_CUENTA, TIPOS.EXTRA_DOBLE, TIPOS.FALTAN, TIPOS.DUPLICADO, TIPOS.IMPORTE, TIPOS.CUENTA, TIPOS.SIN_REGISTRO, TIPOS.OTRO_LADO, TIPOS.FAILED_CON_MOV, TIPOS.REVISION_CON_MOV, TIPOS.SIN_OPERACION, TIPOS.PEND_SIN_OPERACION];
+const ROJAS = [TIPOS.EXTRA_SIN_OPERACION, TIPOS.EXTRA_FALTA, TIPOS.EXTRA_IMPORTE, TIPOS.EXTRA_MONEDA, TIPOS.EXTRA_DUPLICADO, TIPOS.EXTRA_CUENTA, TIPOS.EXTRA_DOBLE, TIPOS.FONDEO_BANK_CON_MOV, TIPOS.FALTAN, TIPOS.DUPLICADO, TIPOS.IMPORTE, TIPOS.CUENTA, TIPOS.SIN_REGISTRO, TIPOS.OTRO_LADO, TIPOS.FAILED_CON_MOV, TIPOS.REVISION_CON_MOV, TIPOS.SIN_OPERACION, TIPOS.PEND_SIN_OPERACION];
 const AMARILLAS = [TIPOS.PENDIENTE, TIPOS.PENDIENTE_CON_SALDO, TIPOS.PENDIENTE_SIN_SALDO, TIPOS.POR_CONTABILIZAR, TIPOS.REVISION];
 
 const pesos = (c) => (c / 100).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -156,10 +157,18 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
       }
       return r;
     }
-    // COMPLETED sin ningún movimiento de compra/venta ni pendiente: se concilia con los
-    // 25034/25035 de su side (más abajo).
-    if (mx && extraDeSide.has(o.side) && propios.length === 0 && !pends.some((p) => defMov.has(p.movcod))) {
+    // Sección según quién fondea la orden (fundedBy de BankService): TENANT se concilia
+    // contra 25001-25012 (acá abajo) y BANK contra 25034/25035 (más abajo). Las órdenes
+    // cargadas sin fundedBy (archivos viejos): las que no tienen ningún movimiento de
+    // compra/venta ni pendiente van a 25034/25035.
+    const fondeo = String(o.fundedBy || '').toUpperCase();
+    const vaAExtra = fondeo === 'BANK' || (fondeo !== 'TENANT' && propios.length === 0 && !pends.some((p) => defMov.has(p.movcod)));
+    if (mx && extraDeSide.has(o.side) && vaAExtra) {
       r.clase = 'extra';
+      if (fondeo === 'BANK' && propios.length > 0) {
+        r.movsDeOtraSeccion = true;
+        exc(TIPOS.FONDEO_BANK_CON_MOV, { ...base, lado: o.side, movcod: propios.map((m) => m.movcod).join(', '), usuario: propios[0].usuario, detalle: `La orden está fondeada por el banco (fundedBy BANK, se concilia contra 25034/25035) e IBS tiene movimientos de compra/venta: ${propios.map((m) => `${m.movcod} ${dinero(m.monedaEsperada, m.importe)} (cuenta ${m.cuecod})`).join(', ')}.` });
+      }
       return r;
     }
     // COMPLETED: los 6 movimientos de su lado, por los importes de la orden.
@@ -242,6 +251,16 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
     return r;
   });
 
+  // Movimientos 25001-25012 de órdenes que se concilian contra 25034/25035 (BANK): no
+  // suman en los indicadores de compra/venta (tienen su excepción) y se cuentan aparte.
+  const porIdClase = new Map(clasificadas.map((r) => [r.id, r.clase]));
+  for (const m of movs) {
+    const o = ops.get(m.comprobante);
+    if (o && porIdClase.get(o.id) === 'extra') {
+      m.completada = false;
+      m.deOrdenBank = true;
+    }
+  }
   // Movimientos de IBS sin orden en BankService (uno por comprobante) y manuales: un
   // movimiento manual se informa solo si su comprobante no está en BankService FX.
   for (const [comprobante, lista] of movsPorComp) {
@@ -423,7 +442,7 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
     const x0 = lista[0];
     const base = { comprobante: x0.comprobante, lado: x0.lado, titular: r.nombre || '', cuit: r.cuit, cuenta: x0.cuecod, moneda: x0.moneda, fecha: x0.fechaFiltro, importe: x0.importe, usuario: x0.usuario, estadoBs: r.status };
     if (r.status !== 'COMPLETED') exc(r.status === 'FAILED' ? TIPOS.FAILED_CON_MOV : TIPOS.REVISION_CON_MOV, { ...base, detalle: `El número coincide con la orden ${r.id} de BankService (por ${x0.encontradoPor === 'ticket' ? 'ticketNumber' : 'receiptNumber'}), que está ${r.status}, e IBS tiene ${desc(lista)}.` });
-    else exc(TIPOS.EXTRA_DOBLE, { ...base, detalle: `El número coincide con la orden ${r.id} de BankService (${r.side}, por ${x0.encontradoPor === 'ticket' ? 'ticketNumber' : 'receiptNumber'}), que ya tiene sus movimientos 25001-25012, y además IBS tiene ${desc(lista)}.` });
+    else exc(TIPOS.EXTRA_DOBLE, { ...base, detalle: `El número coincide con la orden ${r.id} de BankService (${r.side}, por ${x0.encontradoPor === 'ticket' ? 'ticketNumber' : 'receiptNumber'}), ${String(r.fundedBy || '').toUpperCase() === 'TENANT' ? 'fondeada por el tenant (fundedBy TENANT: se concilia contra 25001-25012)' : 'que ya tiene sus movimientos 25001-25012'}, y además IBS tiene ${desc(lista)}.` });
     for (const x of lista) x.clase = 'diferencia';
   }
   for (const [comprobante, lista] of extrasSinOrden) {
