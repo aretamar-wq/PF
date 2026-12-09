@@ -1128,6 +1128,31 @@ async function runFlowFromCsv() {
       }
     }
 
+    // Para "Alta de Plazo Fijos - File": débitos pendientes de las Cajas de Ahorro del
+    // archivo (una sola consulta a Sybase, cargada y cruzada en una tabla temporal de
+    // MariaDB que se elimina al terminar, ver lib/pfDebitosPendientes.js). Una fila
+    // cuya Caja de Ahorro tiene débitos pendientes no se procesa (circuito 0 y 1). Si
+    // la consulta falla, no se procesa el archivo.
+    let pendientesPorCuenta = {};
+    if (isPlazoFijoCocosFilesSqlFlow(flow)) {
+      progressEl.textContent = 'Buscando débitos pendientes de las Cajas de Ahorro del archivo...';
+      const cuentasCa = [...new Set([...accountsByCuit.values()].map((a) => a.cuecodSistema5).filter(Boolean))];
+      try {
+        const res = await apiFetch('/api/plazos-fijos/debitos-pendientes', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cuentas: cuentasCa }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'error desconocido.');
+        pendientesPorCuenta = data.porCuenta || {};
+      } catch (err) {
+        progressEl.textContent = `No se procesó el archivo: ${err.message}`;
+        alert(progressEl.textContent);
+        return;
+      }
+    }
+
     // Para "Transferencia DEBIN - File": límite diario configurable por
     // CUIT origen, moneda Y destinatario (debitoCuit + moneda + mismo/
     // terceros, ver Parametría > "Límite diario de transferencias") — UNA
@@ -1307,6 +1332,19 @@ async function runFlowFromCsv() {
             inputs.cuecodSistema4 = accounts.cuecodSistema4 || 'null';
           }
         }
+
+        // Caja de Ahorro con débitos pendientes en IBS: la fila no se procesa (va al
+        // archivo de error) para que el crédito no se aplique a esos pendientes y el
+        // alta del plazo fijo quede sin fondos.
+        let pendienteError = null;
+        if (!duplicateError && !accountLookupError && isPlazoFijoCocosFilesSqlFlow(flow)) {
+          const pend = pendientesPorCuenta[String(parseInt(inputs.cuecodSistema5, 10))];
+          if (pend && pend.n > 0) {
+            const importe = (pend.importe / 100).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            pendienteError = `Caja de Ahorro ${inputs.cuecodSistema5} con débitos pendientes en IBS (${pend.n} por $ ${importe}): no se procesa.`;
+          }
+        }
+        if (pendienteError) accountLookupError = pendienteError;
 
         if (duplicateError || accountLookupError || circuitoError || debinCbuError || limiteDiarioError) {
           rowEntries = [
