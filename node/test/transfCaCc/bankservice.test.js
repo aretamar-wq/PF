@@ -22,21 +22,24 @@ function conexionFalsa() {
       if (/^SELECT id, nombre, cargado_en FROM bankservice_cargas/.test(sql)) return [db.cargas.filter((c) => c.hash === p[0])];
       if (/^INSERT INTO bankservice_cargas/.test(sql)) { db.cargas.push({ id: db.cargas.length + 1, nombre: p[0], hash: p[1], cargado_en: p[8] }); return [{ insertId: db.cargas.length }]; }
       if (/^\s*SELECT comprobante, moncod/.test(sql)) return [p.filter((c) => db.movs.has(c)).map((c) => db.movs.get(c))];
-      if (/^\s*UPDATE bankservice_movimientos SET cuit_titular = CASE/.test(sql)) {
-        const n = (p.length) / 3;
+      if (/^\s*UPDATE bankservice_movimientos SET cuit_titular = IF/.test(sql)) {
+        const n = p.length / 9;
+        const cols = ['cuit_titular', 'titular', 'destinatario', 'cuit_destinatario'];
         let afectadas = 0;
         for (let i = 0; i < n; i++) {
           const m = db.movs.get(p[i * 2]);
-          if (m && !m.cuit_titular) { m.cuit_titular = p[i * 2 + 1]; afectadas++; }
+          if (!m || cols.every((c) => m[c])) continue;
+          cols.forEach((c, k) => { if (!m[c]) m[c] = p[k * n * 2 + i * 2 + 1]; });
+          afectadas++;
         }
         return [{ affectedRows: afectadas }];
       }
       if (/^\s*INSERT INTO bankservice_movimientos/.test(sql)) {
         if (conn.fallarEn === p[0]) throw new Error('falla simulada');
-        db.movs.set(p[0], { comprobante: p[0], moncod: p[1], cuecod: p[2], cuit_titular: p[3], monto: p[4], estado: p[5], creada: p[6], ejecutada: p[7], fecha_operacion: p[8], error: p[9] });
+        db.movs.set(p[0], { comprobante: p[0], moncod: p[1], cuecod: p[2], cuit_titular: p[3], monto: p[4], estado: p[5], creada: p[6], ejecutada: p[7], fecha_operacion: p[8], error: p[9], titular: p[10], destinatario: p[11], cuit_destinatario: p[12] });
         return [{}];
       }
-      if (/^\s*UPDATE bankservice_movimientos/.test(sql)) { db.movs.set(p[11], { comprobante: p[11], moncod: p[0], cuecod: p[1], cuit_titular: p[2], monto: p[3], estado: p[4], creada: p[5], ejecutada: p[6], fecha_operacion: p[7], error: p[8] }); return [{}]; }
+      if (/^\s*UPDATE bankservice_movimientos/.test(sql)) { db.movs.set(p[14], { comprobante: p[14], moncod: p[0], cuecod: p[1], cuit_titular: p[2], monto: p[3], estado: p[4], creada: p[5], ejecutada: p[6], fecha_operacion: p[7], error: p[8], titular: p[9], destinatario: p[10], cuit_destinatario: p[11] }); return [{}]; }
       if (/^INSERT INTO bankservice_auditoria/.test(sql)) { db.auditoria.push(/NULL/.test(sql) ? [p[0], null, p[1]] : p.slice(0, 3)); return [{}]; }
       if (/^UPDATE bankservice_cargas/.test(sql)) return [{}];
       throw new Error('consulta no prevista: ' + sql);
@@ -50,7 +53,8 @@ test('leerArchivo: comillas con comas, "—" vacío, BOM, LF, cuenta y fecha de 
   const r = bs.leerArchivo('a.csv', csv(fila(1, 'APPROVED'), fila(2, 'FAILED', { creada: '2026-11-15 09:00:00' })), config);
   assert.strictEqual(r.rechazadas.length, 0);
   assert.deepStrictEqual(r.filas.map((f) => [f.comprobante, f.cuecod, f.monto, f.fechaOperacion, f.ejecutada]), [['1', '5001', 100000, '2026-11-16', '2026-11-16 10:00:05'], ['2', '5001', 100000, '2026-11-15', null]]);
-  assert.ok(!('titular' in r.filas[0]) && !('cbu' in r.filas[0])); // minimización
+  assert.deepStrictEqual([r.filas[0].titular, r.filas[0].cuit, r.filas[0].destinatario, r.filas[0].cuitDestinatario], ['PEREZ, JUAN', '20111111112', 'COCOS', '30708424478']);
+  assert.ok(!('cbu' in r.filas[0]) && !Object.values(r.filas[0]).includes('3120001902000000050011')); // el CBU no se guarda
 });
 
 test('leerArchivo: rechaza fila por fila con motivo y valida el CBU según la moneda', () => {
@@ -104,14 +108,20 @@ test('carga: si algo falla, el archivo no entra (transacción)', async () => {
   assert.strictEqual(conn.db.cargas.length, 0);
 });
 
-test('CUIT del titular: se guarda y, si el archivo ya estaba cargado sin CUIT, se completa', async () => {
+test('titular y destinatario: se guardan y, si el archivo ya estaba cargado sin ellos, se completan', async () => {
   const conn = conexionFalsa();
-  const contenido = csv(fila(1, 'APPROVED'));
+  const contenido = csv(fila(1, 'APPROVED'), fila(2, 'APPROVED'));
   await cargar(conn, 'nov.csv', contenido);
-  assert.strictEqual(conn.db.movs.get('1').cuit_titular, '20111111112');
-  conn.db.movs.get('1').cuit_titular = ''; // cargado antes de que se guardara el CUIT
+  const guardado = (c) => ['cuit_titular', 'titular', 'destinatario', 'cuit_destinatario'].map((k) => conn.db.movs.get(c)[k]);
+  assert.deepStrictEqual(guardado('1'), ['20111111112', 'PEREZ, JUAN', 'COCOS', '30708424478']);
+  // Cargados antes de que se guardaran estos datos.
+  Object.assign(conn.db.movs.get('1'), { cuit_titular: '', titular: '', destinatario: '', cuit_destinatario: '' });
+  Object.assign(conn.db.movs.get('2'), { titular: '' });
   const r = await cargar(conn, 'nov.csv', contenido);
   assert.ok(r.yaCargado);
-  assert.strictEqual(r.cuitsCompletados, 1);
-  assert.strictEqual(conn.db.movs.get('1').cuit_titular, '20111111112');
+  assert.strictEqual(r.datosCompletados, 2);
+  assert.deepStrictEqual(guardado('1'), ['20111111112', 'PEREZ, JUAN', 'COCOS', '30708424478']);
+  assert.deepStrictEqual(guardado('2'), ['20111111112', 'PEREZ, JUAN', 'COCOS', '30708424478']);
+  const ops = bs.operacionesDesdeFilas([conn.db.movs.get('1')]);
+  assert.deepStrictEqual([ops[0].titular, ops[0].cuit, ops[0].destinatario, ops[0].cuitDestinatario], ['PEREZ, JUAN', '20111111112', 'COCOS', '30708424478']);
 });

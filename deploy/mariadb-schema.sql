@@ -406,6 +406,11 @@ CREATE TABLE IF NOT EXISTS bankservice_movimientos (
 
 -- Si la tabla ya existía: el CUIT del titular (se completa al volver a cargar los CSV).
 ALTER TABLE bankservice_movimientos ADD COLUMN IF NOT EXISTS cuit_titular VARCHAR(20) NOT NULL DEFAULT '' AFTER cuecod;
+-- Titular y destinatario de la operación (nombre y CUIT): para las excepciones y el
+-- archivo de ajuste. Las operaciones ya cargadas se completan al volver a subir sus CSV.
+ALTER TABLE bankservice_movimientos ADD COLUMN IF NOT EXISTS titular VARCHAR(255) NOT NULL DEFAULT '' AFTER error;
+ALTER TABLE bankservice_movimientos ADD COLUMN IF NOT EXISTS destinatario VARCHAR(255) NOT NULL DEFAULT '' AFTER titular;
+ALTER TABLE bankservice_movimientos ADD COLUMN IF NOT EXISTS cuit_destinatario VARCHAR(20) NOT NULL DEFAULT '' AFTER destinatario;
 
 -- Cada cambio de estado (incluido el alta) de una operación de BankService.
 CREATE TABLE IF NOT EXISTS bankservice_auditoria (

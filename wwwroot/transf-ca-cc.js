@@ -23,7 +23,8 @@
   const puedeAjustar = () => !!(typeof state !== 'undefined' && state.currentUser && state.currentUser.role === 'admin');
   const esAjustable = (e) => AJUSTABLES.includes(sinPar(e.tipo));
   const claveExc = (e) => [e.tipo, e.comprobante, e.moneda, e.cuenta, e.fecha].join('|');
-  const COLUMNAS_EXC = [['tipo', 'Tipo'], ['comprobante', 'Comprobante', 'num'], ['cuenta', 'Cuenta', 'num'], ['cuit', 'CUIT'], ['moneda', 'Moneda'],
+  const COLUMNAS_EXC = [['tipo', 'Tipo'], ['comprobante', 'Comprobante', 'num'], ['cuenta', 'Cuenta', 'num'], ['titular', 'Titular'], ['cuit', 'CUIT'],
+    ['contraparteNombre', 'Descripción Contraparte'], ['contraparteCuit', 'CUIT Contraparte'], ['moneda', 'Moneda'],
     ['fecha', 'Fecha'], ['importe', 'Importe', 'num'], ['usuario', 'Usuario'], ['estadoBs', 'Estado BankService'], ['detalle', 'Detalle']];
 
   // --- Formato (es-AR) ----------------------------------------------------------
@@ -69,7 +70,7 @@
       $('tccArchivos').value = '';
       $('tccCargaResultado').innerHTML = data.resultados.map((r) => {
         if (r.error) return `<p class="tcc-aviso">${esc(r.nombre)}: ${esc(r.error)}</p>`;
-        if (r.yaCargado) return `<p class="tcc-aviso">${esc(r.nombre)}: archivo ya cargado (${esc(r.cargaPrevia.nombre)}, ${esc(r.cargaPrevia.cargado_en)}). No se procesó de nuevo${r.cuitsCompletados ? `; se completó el CUIT de ${fmtNum(r.cuitsCompletados)} operación(es)` : ''}.</p>`;
+        if (r.yaCargado) return `<p class="tcc-aviso">${esc(r.nombre)}: archivo ya cargado (${esc(r.cargaPrevia.nombre)}, ${esc(r.cargaPrevia.cargado_en)}). No se procesó de nuevo${r.datosCompletados ? `; se completaron el titular, el destinatario y sus CUIT de ${fmtNum(r.datosCompletados)} operación(es)` : ''}.</p>`;
         const problemas = [...r.rechazos.map((x) => `Fila ${x.fila}${x.comprobante ? ` (comprobante ${esc(x.comprobante)})` : ''}: rechazada, ${esc(x.motivo)}`), ...r.conflictos.map((x) => `Fila ${x.fila} (comprobante ${esc(x.comprobante)}): conflicto, ${esc(x.motivo)}`)];
         return `<p>${esc(r.nombre)}: ${fmtNum(r.leidas)} leídas, ${fmtNum(r.insertadas)} insertadas, ${fmtNum(r.actualizadas)} actualizadas, ${fmtNum(r.sinCambios)} sin cambios, ${fmtNum(r.rechazadas)} rechazadas, ${fmtNum(r.conflictos.length)} conflictos.</p>` +
           (problemas.length ? `<details><summary>Ver ${problemas.length} fila(s) con problemas</summary><div class="tcc-suave">${problemas.slice(0, 500).join('<br>')}</div></details>` : '');
@@ -369,7 +370,7 @@
     const tipo = $('tccExcTipo').value;
     const q = $('tccExcBuscar').value.trim().toLowerCase();
     let filas = lista.filter((e) => !tipo || e.tipo === tipo);
-    if (q) filas = filas.filter((e) => [e.comprobante, e.cuit, e.cuenta, e.moneda, dmy(e.fecha), e.fecha, e.detalle].some((v) => String(v || '').toLowerCase().includes(q)));
+    if (q) filas = filas.filter((e) => [e.comprobante, e.titular, e.cuit, e.contraparteNombre, e.contraparteCuit, e.cuenta, e.moneda, dmy(e.fecha), e.fecha, e.detalle].some((v) => String(v || '').toLowerCase().includes(q)));
     const { campo, asc } = estado.orden;
     const numericos = ['comprobante', 'cuenta', 'importe'];
     filas.sort((a, b) => {
@@ -420,18 +421,23 @@
     if (marcadas.length === 0) return;
     const cuentas = estado.datos.cuentasCredito || {};
     const imp = (c) => (c == null ? '' : (c / 100).toFixed(2).replace('.', ','));
-    const lineas = [csvExcelLine(['Tipo', 'Operación', 'Comprobante', 'Movimiento', 'Titular', 'Cuenta', 'CUIT', 'Moneda', 'Fecha', 'Importe', 'Usuario', 'Estado BankService', 'Detalle'])];
+    const lineas = [csvExcelLine(['Tipo', 'Operación', 'Comprobante', 'Movimiento', 'Titular', 'Cuenta', 'CUIT', 'Descripcion_Contraparte', 'CUIT_Contraparte', 'Moneda', 'Fecha', 'Importe', 'Usuario', 'Estado BankService', 'Detalle'])];
     let sinCuenta = 0;
     for (const e of marcadas) {
       const par = parDe(e.tipo);
       const operacion = `Loop (${par.deb}-${par.cre})`;
-      const fila = (mov, cuenta, detalle) => csvExcelLine([e.tipo, operacion, e.comprobante, mov, '', cuenta, e.cuit, e.moneda, dmy(e.fecha), imp(e.importe), e.usuario, e.estadoBs, detalle]);
+      // El débito va en la Caja de Ahorro del cliente (titular el cliente, contraparte el
+      // destinatario) y el crédito en la Cuenta Corriente del destinatario (al revés).
+      const cliente = [e.titular || '', e.cuit || ''];
+      const destino = [e.contraparteNombre || '', e.contraparteCuit || ''];
+      const fila = (mov, cuenta, [titular, cuit], [cpNombre, cpCuit], detalle) =>
+        csvExcelLine([e.tipo, operacion, e.comprobante, mov, titular, cuenta, cuit, cpNombre, cpCuit, e.moneda, dmy(e.fecha), imp(e.importe), e.usuario, e.estadoBs, detalle]);
       if (sinPar(e.tipo) === 'APPROVED sin registro en IBS') {
         if (!/^\d+$/.test(String(e.cuenta || ''))) sinCuenta++;
-        lineas.push(fila(par.deb, e.cuenta || '', `Débito ${par.deb} en la Caja de Ahorro del cliente. ${e.detalle}`));
+        lineas.push(fila(par.deb, e.cuenta || '', cliente, destino, `Débito ${par.deb} en la Caja de Ahorro del cliente. ${e.detalle}`));
       }
       const cc = (cuentas[par.cre] || {})[e.moneda] || '';
-      lineas.push(fila(par.cre, cc, `Crédito ${par.cre} en la Cuenta Corriente ${cc || '(sin cuenta configurada)'}. ${e.detalle}`));
+      lineas.push(fila(par.cre, cc, destino, cliente, `Crédito ${par.cre} en la Cuenta Corriente ${cc || '(sin cuenta configurada)'}. ${e.detalle}`));
     }
     if (sinCuenta && !confirm(`${sinCuenta} operación(es) marcada(s) no tienen la Caja de Ahorro del cliente: el ajuste va a rechazar su débito. ¿Descargar igual?`)) return;
     downloadCsvExcel(`ajuste-loop-${estado.dia || estado.datos.rango.desde}.csv`, lineas);
@@ -451,7 +457,8 @@
     };
     $('tccExc').querySelector('tbody').innerHTML = filas.slice(0, 5000).map((e) => `<tr>${marca(e)}
       <td><span class="tcc-pill" style="background:${colorTipo(e.tipo)}">${esc(e.tipo)}</span></td>
-      <td class="num">${esc(e.comprobante)}</td><td class="num">${esc(e.cuenta || '—')}</td><td class="mono">${esc(e.cuit || '—')}</td><td>${esc(e.moneda)}</td>
+      <td class="num">${esc(e.comprobante)}</td><td class="num">${esc(e.cuenta || '—')}</td><td>${esc(e.titular || '—')}</td><td class="mono">${esc(e.cuit || '—')}</td>
+      <td>${esc(e.contraparteNombre || '—')}</td><td class="mono">${esc(e.contraparteCuit || '—')}</td><td>${esc(e.moneda)}</td>
       <td>${esc(dmy(e.fecha))}</td><td class="num">${e.importe == null ? '—' : esc(dinero(monedaCod(e.moneda), e.importe))}</td>
       <td>${esc(e.usuario || '—')}</td><td>${esc(e.estadoBs || '—')}</td><td class="detalle">${esc(e.detalle)}</td></tr>`).join('');
   }
@@ -474,9 +481,9 @@
       alert('No hay excepciones para exportar con los filtros actuales.');
       return;
     }
-    const lineas = [csvExcelLine(['Tipo', 'Comprobante', 'Cuenta', 'CUIT', 'Moneda', 'Fecha', 'Importe', 'Usuario', 'Estado BankService', 'Detalle'])];
+    const lineas = [csvExcelLine(['Tipo', 'Comprobante', 'Cuenta', 'Titular', 'CUIT', 'Descripcion_Contraparte', 'CUIT_Contraparte', 'Moneda', 'Fecha', 'Importe', 'Usuario', 'Estado BankService', 'Detalle'])];
     for (const e of filas) {
-      lineas.push(csvExcelLine([e.tipo, e.comprobante, e.cuenta, e.cuit, e.moneda, dmy(e.fecha), e.importe == null ? '' : (e.importe / 100).toFixed(2).replace('.', ','), e.usuario, e.estadoBs, e.detalle]));
+      lineas.push(csvExcelLine([e.tipo, e.comprobante, e.cuenta, e.titular, e.cuit, e.contraparteNombre, e.contraparteCuit, e.moneda, dmy(e.fecha), e.importe == null ? '' : (e.importe / 100).toFixed(2).replace('.', ','), e.usuario, e.estadoBs, e.detalle]));
     }
     const sufijo = estado.dia ? estado.dia : `${estado.datos.rango.desde}-a-${sumarDias(estado.datos.rango.hasta, -1)}`;
     downloadCsvExcel(`excepciones-ca-cc-${sufijo}.csv`, lineas);

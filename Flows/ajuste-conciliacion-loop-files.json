@@ -34,6 +34,14 @@
       "label": "CUIT"
     },
     {
+      "variableName": "contraparteDescripcion",
+      "label": "Descripcion_Contraparte"
+    },
+    {
+      "variableName": "contraparteCuit",
+      "label": "CUIT_Contraparte"
+    },
+    {
       "variableName": "moneda",
       "label": "Moneda"
     },
