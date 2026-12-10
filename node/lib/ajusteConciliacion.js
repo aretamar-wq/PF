@@ -26,21 +26,6 @@ const TIPOS_EJECUTABLES = ['Falta el débito 25034 o el crédito 25035', 'COMPLE
 // 25030/25032 en la Caja de Ahorro del cliente y el crédito 25031/25033 en la Cuenta
 // Corriente de la moneda). Los tipos de 25032/25033 vienen con "(25032-25033)" al final.
 const TIPOS_EJECUTABLES_LOOP = ['Falta el crédito 25031', 'Falta el crédito 25033', 'APPROVED sin registro en IBS'];
-// Renglones de cada movimiento, como los arma el proceso de BankService (ejemplo real de
-// una venta de USD del banco, 25001 a 25006): prefijo, y si van con el CUIT y nombre del
-// cliente de la orden o con los de Cocos Capital S.A. (aunque la cuenta sea de la otra
-// parte). Los movimientos que no están acá usan "Benef." para un crédito y "Orig." para
-// un débito, con el CUIT y el titular de la fila.
-const COCOS = { cuit: '30708424478', nombre: 'COCOS CAPITAL S.A' };
-const RENGLONES = {
-  25001: { pref: 'Benef', quien: 'cliente' },
-  25002: { pref: 'Orig.', quien: 'cocos' },
-  25003: { pref: 'Benef', quien: 'cliente' },
-  25004: { pref: 'Orig.', quien: 'cliente' },
-  25005: { pref: 'Benef', quien: 'cocos' },
-  25006: { pref: 'Orig.', quien: 'cliente' },
-};
-
 const sinPar = (tipo) => String(tipo || '').replace(/\s*\(\d{5}-\d{5}\)\s*$/, '').trim();
 const OUT_HEADERS = ['comprobante', 'movimiento', 'tipoMovimiento', 'cuenta', 'moneda', 'importe', 'fecha', 'titular', 'cuit', 'idMensaje', 'realizado', 'resultado'];
 
@@ -271,35 +256,18 @@ async function ejecutar(c, d) {
         const enPend = new Set((await d.querySybase(queryPendientes(validas.map((f) => f.movcod), validas.map((f) => f.comprobante))))
           .map((m) => `${entero(m.comnro)}|${entero(m.movcod)}|${entero(m.moncod)}`));
         const hechos = new Set(await d.ajustesHechos(validas.map((f) => f.clave)));
-        // Cliente de la orden de BankService (FX): para los renglones que van con sus datos
-        // aunque la fila sea de una cuenta de Cocos (25001, 25006).
-        const conPlantilla = validas.filter((f) => RENGLONES[f.movcod]);
-        const clientes = conPlantilla.length && d.clientesFx ? await d.clientesFx([...new Set(conPlantilla.map((f) => f.comprobante))]) : new Map();
         const enArchivo = new Set();
         for (const f of validas) {
           const t = porMov.get(`${f.sistcod}|${f.movcod}`) || [];
           const kIbs = `${f.comprobante}|${f.movcod}|${f.monedaCod}`;
-          const plantilla = RENGLONES[f.movcod];
-          const cliente = plantilla && plantilla.quien === 'cliente' ? clientes.get(f.comprobante) : null;
-          if (t.length === 0) f.motivo = `No se encontró el movimiento ${f.movcod} para el sistema ${f.sistcod} en Sybase (tgt_transaccion).`;
-          else if (plantilla && plantilla.quien === 'cliente' && !(cliente && cliente.cuit)) f.motivo = `No se encontró la orden ${f.comprobante} en BankService FX para tomar el CUIT y el nombre del cliente.`;
+          if (t.length !== 1) f.motivo = t.length ? `Hay ${t.length} transacciones para el ${f.movcod} en el sistema ${f.sistcod}: revisar tgt_transaccion.` : `No se encontró la transacción del ${f.movcod} para el sistema ${f.sistcod} en Sybase.`;
           else if (enIbs.has(kIbs)) f.motivo = `El ${f.movcod} del comprobante ${f.comprobante} ya está en IBS: no se ajusta.`;
           else if (enPend.has(kIbs)) f.motivo = `El ${f.movcod} del comprobante ${f.comprobante} está en débitos pendientes: no se ajusta.`;
           else if (hechos.has(f.clave)) f.motivo = `El ajuste del ${f.movcod} del comprobante ${f.comprobante} ya se hizo antes: no se repite.`;
           else if (enArchivo.has(f.clave)) f.motivo = `Fila repetida en el archivo (comprobante ${f.comprobante}, ${f.movcod}, ${f.moneda}).`;
           else {
-            // La API recibe en Transaccion el código de movimiento (25001, 25034...), como
-            // en los movimientos que genera el proceso.
-            f.trancod = f.movcod;
+            f.trancod = t[0].trancod;
             f.tipoMovimiento = t[0].tipofunc === '1' ? 'Crédito' : 'Débito';
-            if (plantilla) {
-              const quien = plantilla.quien === 'cocos' ? COCOS : cliente;
-              f.renglon1 = `${plantilla.pref}: ${plantilla.quien === 'cocos' ? 'CUIT' : 'CUIL'} Nro.: ${textoSeguro(quien.cuit, 20)}`;
-              f.renglon2 = `Nom.: ${textoSeguro(quien.nombre, 50)}`;
-            } else {
-              f.renglon1 = `${f.tipoMovimiento === 'Crédito' ? 'Benef.' : 'Orig.'}: CUIL Nro.: ${textoSeguro(f.cuit, 20)}`;
-              f.renglon2 = `Nom.: ${textoSeguro(f.titular, 50)}`;
-            }
             enArchivo.add(f.clave);
           }
         }
@@ -324,12 +292,12 @@ async function ejecutar(c, d) {
         const inputs = {
           ajusteSistema: f.sistcod, ajusteMoneda: f.monedaCod, ajusteCuenta: f.cuenta, ajusteTransaccion: f.trancod,
           ajusteFecha: f.fechaIso, ajusteImporte: f.importeApi, ajusteComprobante: f.comprobante,
-          ajusteRenglon1: f.renglon1,
-          ajusteRenglon2: f.renglon2,
+          ajusteRenglon1: `${f.tipoMovimiento === 'Crédito' ? 'Benef.' : 'Orig.'}: CUIL Nro.: ${textoSeguro(f.cuit, 20)}`,
+          ajusteRenglon2: `Nom.: ${textoSeguro(f.titular, 50)}`,
           idMensajeGenerado: f.idMensaje,
         };
         try {
-          const r = await d.runFlow(c.flow.name, inputs, runLogFileName);
+          const r = await d.runFlow(FLOW, inputs, runLogFileName);
           runLogFileName = r.runLogFileName || runLogFileName;
           entries = r.log;
         } catch (err) {
@@ -374,4 +342,4 @@ async function ejecutar(c, d) {
 
 const FLOWS = [FLOW, FLOW_LOOP];
 
-module.exports = { RENGLONES, COCOS, FLOW, FLOW_LOOP, FLOWS, TIPOS_EJECUTABLES, TIPOS_EJECUTABLES_LOOP, movimientosLoop, perfilDe, leerArchivo, importeApi, fechaIso, movimientosFx, queryTransacciones, queryEnIbs, queryPendientes, ejecutar };
+module.exports = { FLOW, FLOW_LOOP, FLOWS, TIPOS_EJECUTABLES, TIPOS_EJECUTABLES_LOOP, movimientosLoop, perfilDe, leerArchivo, importeApi, fechaIso, movimientosFx, queryTransacciones, queryEnIbs, queryPendientes, ejecutar };
