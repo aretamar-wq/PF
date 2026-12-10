@@ -27,20 +27,22 @@ module.exports = {
     // Venta del banco (BUY del cliente): el cliente entrega pesos y recibe USD.
     { lado: 'EXTRA_VENTA', side: 'BUY', clave: 'ventaExtra', titulo: 'IBS - FX Venta (25034 - 25035)', monedaDebito: 'ARS', monedaCredito: 'USD' },
   ],
-  movsExtra: { debito: { cod: '25034', nombre: 'Débito' }, credito: { cod: '25035', nombre: 'Crédito' } },
+  movsExtra: { debito: { cod: '25034', tipo: 'D', nombre: 'Débito' }, credito: { cod: '25035', tipo: 'C', nombre: 'Crédito' } },
 
+  // tipo de cada movimiento: 'C' crédito, 'D' débito (25001 a 25006 según los movimientos
+  // que genera el proceso; 25007 a 25012 igual: impares créditos, pares débitos).
   lados: [
     {
       lado: 'BUY',
       clave: 'compra',
       titulo: 'IBS - FX Venta de USD (25001 - 25006)',
       movs: [
-        { cod: '25001', moneda: 'ARS', titular: 'cocos', contraparte: 'cliente', nombre: 'Cuenta Corriente 11000524 · pesos', cuentaFija: '11000524' },
-        { cod: '25002', moneda: 'ARS', titular: 'cliente', contraparte: 'cocos', nombre: 'Caja de Ahorro del cliente · pesos' },
-        { cod: '25003', moneda: 'ARS', titular: 'cliente', contraparte: 'cliente', nombre: 'Caja de Ahorro del cliente · pesos' },
-        { cod: '25004', moneda: 'USD', titular: 'cliente', contraparte: 'cliente', nombre: 'Caja de Ahorro del cliente · USD' },
-        { cod: '25005', moneda: 'USD', titular: 'cliente', contraparte: 'cocos', nombre: 'Caja de Ahorro del cliente · USD' },
-        { cod: '25006', moneda: 'USD', titular: 'cocos', contraparte: 'cliente', nombre: 'Cuenta Corriente 11000525 · USD', cuentaFija: '11000525' },
+        { cod: '25001', tipo: 'C', moneda: 'ARS', titular: 'cocos', contraparte: 'cliente', nombre: 'Cuenta Corriente 11000524 · pesos', cuentaFija: '11000524' },
+        { cod: '25002', tipo: 'D', moneda: 'ARS', titular: 'cliente', contraparte: 'cocos', nombre: 'Caja de Ahorro del cliente · pesos' },
+        { cod: '25003', tipo: 'C', moneda: 'ARS', titular: 'cliente', contraparte: 'cliente', nombre: 'Caja de Ahorro del cliente · pesos' },
+        { cod: '25004', tipo: 'D', moneda: 'USD', titular: 'cliente', contraparte: 'cliente', nombre: 'Caja de Ahorro del cliente · USD' },
+        { cod: '25005', tipo: 'C', moneda: 'USD', titular: 'cliente', contraparte: 'cocos', nombre: 'Caja de Ahorro del cliente · USD' },
+        { cod: '25006', tipo: 'D', moneda: 'USD', titular: 'cocos', contraparte: 'cliente', nombre: 'Cuenta Corriente 11000525 · USD', cuentaFija: '11000525' },
       ],
     },
     {
@@ -48,12 +50,12 @@ module.exports = {
       clave: 'venta',
       titulo: 'IBS - FX Compra de USD (25007 - 25012)',
       movs: [
-        { cod: '25007', moneda: 'USD', titular: 'cocos', nombre: 'Cuenta Corriente 11000525 · USD', cuentaFija: '11000525' },
-        { cod: '25008', moneda: 'USD', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · USD' },
-        { cod: '25009', moneda: 'USD', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · USD' },
-        { cod: '25010', moneda: 'ARS', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · pesos' },
-        { cod: '25011', moneda: 'ARS', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · pesos' },
-        { cod: '25012', moneda: 'ARS', titular: 'cocos', nombre: 'Cuenta Corriente 11000524 · pesos', cuentaFija: '11000524' },
+        { cod: '25007', tipo: 'C', moneda: 'USD', titular: 'cocos', nombre: 'Cuenta Corriente 11000525 · USD', cuentaFija: '11000525' },
+        { cod: '25008', tipo: 'D', moneda: 'USD', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · USD' },
+        { cod: '25009', tipo: 'C', moneda: 'USD', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · USD' },
+        { cod: '25010', tipo: 'D', moneda: 'ARS', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · pesos' },
+        { cod: '25011', tipo: 'C', moneda: 'ARS', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · pesos' },
+        { cod: '25012', tipo: 'D', moneda: 'ARS', titular: 'cocos', nombre: 'Cuenta Corriente 11000524 · pesos', cuentaFija: '11000524' },
       ],
     },
   ],

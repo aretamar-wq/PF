@@ -37,7 +37,7 @@ function deps(over = {}) {
 }
 const corrida = (csvText) => ({ id: 'a1', flow: FLOW, usuario: 'tester', csvText, estado: 'en_curso', log: [], avisos: [] });
 
-test('ajuste de conciliación: ejecuta solo los faltantes válidos, con la transacción de Sybase', async () => {
+test('ajuste de conciliación: ejecuta solo los faltantes válidos, con el sistema y el código de movimiento', async () => {
   const csv = ['﻿' + ENC,
     fila(FALTA, '600', '25035', '5001', 'USD', '295,74'), // crédito OK
     fila(FALTA, '601', '25035', '5001 / 5002', 'ARS', '96900,00'), // cuenta ambigua
@@ -52,8 +52,8 @@ test('ajuste de conciliación: ejecuta solo los faltantes válidos, con la trans
   assert.strictEqual(c.estado, 'terminada');
   assert.deepStrictEqual([c.total, c.filasOk, c.filasError], [7, 2, 5]);
   assert.deepStrictEqual(r.llamadas.map((x) => [x.inputs.ajusteComprobante, x.inputs.ajusteTransaccion, x.inputs.ajusteSistema, x.inputs.ajusteMoneda, x.inputs.ajusteImporte, x.inputs.ajusteFecha, x.inputs.ajusteCuenta]), [
-    ['600', '7368', '5', '2', '295.74', '2026-12-04', '5001'],
-    ['603', '7369', '5', '0', '1640000.00', '2026-12-04', '5004'],
+    ['600', '25035', '5', '2', '295.74', '2026-12-04', '5001'],
+    ['603', '25034', '5', '0', '1640000.00', '2026-12-04', '5004'],
   ]);
   // Sin comillas en los renglones (el body es JSON).
   assert.strictEqual(r.llamadas[0].inputs.ajusteRenglon2, 'Nom.: CLIENTE PRUEBA');
@@ -68,6 +68,8 @@ test('ajuste de conciliación: ejecuta solo los faltantes válidos, con la trans
   assert.match(r.lineas.error.join('\n'), /ya se hizo antes/);
   assert.match(r.lineas.error.join('\n'), /repetida en el archivo/);
   assert.match(r.archivos['101220261200000001-Ajuste-FX.csv'], /^comprobante,movimiento,tipoMovimiento/);
+  // No consulta tgt_transaccion: Transaccion es el código de movimiento.
+  assert.ok(!r.sql.some((q) => /tgt_transaccion/.test(q) && !/tgl_deb_pendientes/.test(q)));
 });
 
 test('ajuste de conciliación: con los sistemas cerrados no se ejecuta nada', async () => {
@@ -109,21 +111,23 @@ test('ajuste de Loop: débito en la Caja de Ahorro y crédito en la Cuenta Corri
   const c = await ajuste.ejecutar({ id: 'l1', flow: FLOW_LOOP, usuario: 'tester', csvText: csv, estado: 'en_curso', log: [], avisos: [] }, r.d);
   assert.strictEqual(c.estado, 'terminada');
   assert.deepStrictEqual(r.llamadas.map((x) => [x.inputs.ajusteComprobante, x.inputs.ajusteSistema, x.inputs.ajusteTransaccion, x.inputs.ajusteCuenta, x.inputs.ajusteMoneda]), [
-    ['900', '3', '7002', '11000492', '0'],
-    ['901', '5', '7001', '5005', '2'],
-    ['901', '3', '7002', '11000493', '2'],
-    ['902', '3', '7004', '11000565', '0'],
+    ['900', '3', '25031', '11000492', '0'],
+    ['901', '5', '25030', '5005', '2'],
+    ['901', '3', '25031', '11000493', '2'],
+    ['902', '3', '25033', '11000565', '0'],
   ]);
+  assert.deepStrictEqual(r.llamadas.map((x) => x.inputs.ajusteRenglon1.split(':')[0]), ['Benef.', 'Orig.', 'Benef.', 'Benef.']);
   assert.match(r.lineas.error.join('\n'), /El 25031 en ARS va en la cuenta 11000492 y la fila dice 11000493/);
   assert.match(r.lineas.error.join('\n'), /no es un movimiento faltante/);
 });
 
 test('ajuste: los renglones van con la contraparte del archivo (Descripcion_Contraparte / CUIT_Contraparte)', async () => {
-  const r = deps({ querySybase: async (sql) => (sql.includes('tgt_transaccion') && !sql.includes('tgl_deb_pendientes') ? [{ sistcod: '3', trancod: '9001', movcod: '25001', tipofunc: '1' }] : []), ajustesHechos: async () => [] });
+  const r = deps({ querySybase: async () => [], ajustesHechos: async () => [] });
   const enc = 'Tipo;Operación;Comprobante;Movimiento;Titular;Cuenta;CUIT;Descripcion_Contraparte;CUIT_Contraparte;Moneda;Fecha;Importe;Usuario;Estado BankService;Detalle';
   const csv = [enc, 'Faltan movimientos en IBS;Venta de USD;99874;25001;Cocos Capital S.A.;11000524;30708424478;CLIENTE PRUEBA;20999999990;ARS;10/12/2026;20000,00;;COMPLETED;x'].join('\n');
   const c = await ajuste.ejecutar(corrida(csv), r.d);
   assert.strictEqual(c.filasOk, 1);
+  assert.deepStrictEqual([r.llamadas[0].inputs.ajusteSistema, r.llamadas[0].inputs.ajusteTransaccion], ['3', '25001']);
   assert.deepStrictEqual([r.llamadas[0].inputs.ajusteRenglon1, r.llamadas[0].inputs.ajusteRenglon2], ['Benef.: CUIL Nro.: 20999999990', 'Nom.: CLIENTE PRUEBA']);
   assert.deepStrictEqual([r.registrados[0].contraparteNombre, r.registrados[0].contraparteCuit], ['CLIENTE PRUEBA', '20999999990']);
 });
