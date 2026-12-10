@@ -537,6 +537,10 @@ CREATE TABLE IF NOT EXISTS ajustes_conciliacion (
   PRIMARY KEY (id),
   UNIQUE KEY uk_ajustes_conciliacion (comprobante, movcod, moneda)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+-- Contraparte del movimiento (Descripcion_Contraparte / CUIT_Contraparte del archivo de
+-- excepciones de FX): va en los renglones del ajuste.
+ALTER TABLE ajustes_conciliacion ADD COLUMN IF NOT EXISTS contraparte_descripcion VARCHAR(255) NOT NULL DEFAULT '' AFTER cuit;
+ALTER TABLE ajustes_conciliacion ADD COLUMN IF NOT EXISTS contraparte_cuit VARCHAR(20) NOT NULL DEFAULT '' AFTER contraparte_descripcion;
 
 -- Resultado de cada día conciliado (uno por día y lado: BUY / SELL); se pisa al reconciliar.
 CREATE TABLE IF NOT EXISTS fx_dias (

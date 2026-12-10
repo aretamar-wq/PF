@@ -12,6 +12,8 @@
     { "variableName": "titular", "label": "Titular" },
     { "variableName": "cuenta", "label": "Cuenta" },
     { "variableName": "cuit", "label": "CUIT" },
+    { "variableName": "contraparteDescripcion", "label": "Descripcion_Contraparte" },
+    { "variableName": "contraparteCuit", "label": "CUIT_Contraparte" },
     { "variableName": "moneda", "label": "Moneda" },
     { "variableName": "fecha", "label": "Fecha" },
     { "variableName": "importe", "label": "Importe" },
@@ -25,7 +27,7 @@
       "method": "POST",
       "pathTemplate": "/api/CuentaDebitoCredito/EjecutarCuentaDebitoCredito",
       "headers": { "Accept": "application/json" },
-      "bodyTemplate": "{\n  \"codigoSucursal\": \"1\",\n  \"codigoSistema\": \"{{ajusteSistema}}\",\n  \"codigoSubSistema\": \"0\",\n  \"codigoMoneda\": \"{{ajusteMoneda}}\",\n  \"codigoCuenta\": \"{{ajusteCuenta}}\",\n  \"NumeroOperacion\": \"1\",\n  \"Concepto\": \"17\",\n  \"SubConcepto\": \"3\",\n  \"Sistema\": \"{{ajusteSistema}}\",\n  \"Transaccion\": \"{{ajusteTransaccion}}\",\n  \"FechaMovimiento\": \"{{ajusteFecha}}\",\n  \"FechayHoraMensaje\": \"{{ajusteFecha}} {{nowTime}}\",\n  \"FechaNegocio\": \"{{ajusteFecha}}\",\n  \"Importe\": \"{{ajusteImporte}}\",\n  \"NumeroComprobante\": \"{{ajusteComprobante}}\",\n  \"CodigoContrasiento\": \" \",\n  \"Libre\": \" \",\n  \"Renglon1\": \"{{ajusteRenglon1}}\",\n  \"Renglon2\": \"{{ajusteRenglon2}}\",\n  \"Renglon3\": \"Ref.: VAR\",\n  \"IdMensaje\": \"{{idMensajeGenerado}}\",\n  \"forzada\": \"0\"\n}",
+      "bodyTemplate": "{\n  \"codigoSucursal\": \"1\",\n  \"codigoSistema\": \"{{ajusteSistema}}\",\n  \"codigoSubSistema\": \"0\",\n  \"codigoMoneda\": \"{{ajusteMoneda}}\",\n  \"codigoCuenta\": \"{{ajusteCuenta}}\",\n  \"NumeroOperacion\": \"1\",\n  \"Concepto\": \"17\",\n  \"SubConcepto\": \"3\",\n  \"Sistema\": \"{{ajusteSistema}}\",\n  \"Transaccion\": \"{{ajusteTransaccion}}\",\n  \"FechaMovimiento\": \"{{ajusteFecha}}\",\n  \"FechayHoraMensaje\": \"{{ajusteFecha}} {{nowTime}}\",\n  \"FechaNegocio\": \"{{ajusteFecha}}\",\n  \"Importe\": \"{{ajusteImporte}}\",\n  \"NumeroComprobante\": \"{{ajusteComprobante}}\",\n  \"CodigoContrasiento\": \" \",\n  \"Renglon1\": \"{{ajusteRenglon1}}\",\n  \"Renglon2\": \"{{ajusteRenglon2}}\",\n  \"Renglon3\": \"Ref.: VAR\",\n  \"IdMensaje\": \"{{idMensajeGenerado}}\",\n  \"forzada\": \"0\"\n}",
       "extractVariables": {},
       "expectedStatusCode": 200
     }
