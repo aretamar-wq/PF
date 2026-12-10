@@ -7,9 +7,9 @@
 //
 // Por cada fila ejecutable (tipos de TIPOS_EJECUTABLES, con un movimiento de la
 // conciliación FX) hace el movimiento de la columna Movimiento en la Cuenta, por el
-// Importe y la Moneda de la fila, con la Fecha de la operación y el Comprobante. El
-// código de transacción sale de Sybase (tgt_transaccion, por sistema y movimiento:
-// tipofunc 0 = débito, 1 = crédito). Controles antes de mover plata:
+// Importe y la Moneda de la fila, con la Fecha de la operación y el Comprobante. En
+// Sistema va el sistcod de la cuenta y en Transaccion el código de movimiento; si es
+// débito o crédito sale de la config del movimiento. Controles antes de mover plata:
 //   - sistemas 3, 4 y 5 abiertos en Sybase;
 //   - el movimiento no está ya en IBS (tgl_movimientos) ni en débitos pendientes;
 //   - el ajuste no se hizo antes (tabla ajustes_conciliacion) ni se repite en el archivo.
@@ -33,8 +33,11 @@ const OUT_HEADERS = ['comprobante', 'movimiento', 'tipoMovimiento', 'cuenta', 'm
 // las cuentas fijas de Cocos, 5 = Caja de Ahorro del cliente) y cuenta fija si la tiene.
 function movimientosFx(config = fxConfig) {
   const m = new Map();
-  for (const l of config.lados) for (const x of l.movs) m.set(x.cod, { sistcod: x.cuentaFija ? '3' : '5', cuentaFija: x.cuentaFija || '' });
-  if (config.movsExtra) for (const x of [config.movsExtra.debito, config.movsExtra.credito]) m.set(x.cod, { sistcod: '5', cuentaFija: '' });
+  for (const l of config.lados) for (const x of l.movs) m.set(x.cod, { sistcod: x.cuentaFija ? '3' : '5', cuentaFija: x.cuentaFija || '', tipo: x.tipo || '' });
+  if (config.movsExtra) {
+    m.set(config.movsExtra.debito.cod, { sistcod: '5', cuentaFija: '', tipo: 'D' });
+    m.set(config.movsExtra.credito.cod, { sistcod: '5', cuentaFija: '', tipo: 'C' });
+  }
   return m;
 }
 
@@ -43,8 +46,8 @@ function movimientosFx(config = fxConfig) {
 function movimientosLoop(config = loopConfig) {
   const m = new Map();
   for (const g of config.grupos) {
-    m.set(g.movDebito, { sistcod: '5', cuentaFija: '' });
-    m.set(g.movCredito, { sistcod: '3', cuentaFija: (config.cuentasCredito || {})[g.movCredito] || '' });
+    m.set(g.movDebito, { sistcod: '5', cuentaFija: '', tipo: 'D' });
+    m.set(g.movCredito, { sistcod: '3', cuentaFija: (config.cuentasCredito || {})[g.movCredito] || '', tipo: 'C' });
   }
   return m;
 }
@@ -122,13 +125,6 @@ function fechaIso(v) {
 const textoSeguro = (s, max = 60) => String(s || '').replace(/["\\\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
 // --- Consultas a Sybase (una sola de cada una para todo el archivo) -----------------
-
-function queryTransacciones(movcods) {
-  const lista = [...new Set(movcods)].filter((m) => /^\d{1,9}$/.test(m));
-  return `select sistcod, trancod, movcod, tipofunc
-from Banksys..tgt_transaccion
-where paiscod = 54 and bcocod = 312 and sistcod in (3, 5) and movcod in (${lista.join(', ')})`;
-}
 
 function queryEnIbs(desdeIso, movcods, comprobantes) {
   return `select a.comnro, a.movcod, a.moncod, a.cuecod
@@ -238,21 +234,15 @@ async function ejecutar(c, d) {
       else if (f.monedaCod == null) f.motivo = `Moneda "${f.moneda}" inválida.`;
       else if (!f.importeApi) f.motivo = `Importe "${f.importe}" inválido.`;
       else if (!f.fechaIso) f.motivo = `Fecha "${f.fecha}" inválida (dd/mm/aaaa).`;
-      else f.sistcod = mov.sistcod;
+      else if (mov.tipo !== 'C' && mov.tipo !== 'D') f.motivo = `No está configurado si el ${f.movcod} es débito o crédito.`;
+      else { f.sistcod = mov.sistcod; f.tipoMovimiento = mov.tipo === 'C' ? 'Crédito' : 'Débito'; }
       f.clave = `${f.comprobante}|${f.movcod}|${f.moneda}`;
     }
     const validas = filas.filter((f) => !f.motivo);
 
     if (validas.length > 0) {
-      texto('Buscando las transacciones y los movimientos ya registrados en Sybase...');
+      texto('Buscando los movimientos ya registrados en Sybase...');
       try {
-        const trans = await d.querySybase(queryTransacciones(validas.map((f) => f.movcod)));
-        const porMov = new Map();
-        for (const t of trans) {
-          const k = `${entero(t.sistcod)}|${entero(t.movcod)}`;
-          if (!porMov.has(k)) porMov.set(k, []);
-          porMov.get(k).push({ trancod: entero(t.trancod), tipofunc: entero(t.tipofunc) });
-        }
         const desde = validas.map((f) => f.fechaIso).sort()[0];
         const enIbs = new Set((await d.querySybase(queryEnIbs(desde, validas.map((f) => f.movcod), validas.map((f) => f.comprobante))))
           .map((m) => `${entero(m.comnro)}|${entero(m.movcod)}|${entero(m.moncod)}`));
@@ -261,16 +251,15 @@ async function ejecutar(c, d) {
         const hechos = new Set(await d.ajustesHechos(validas.map((f) => f.clave)));
         const enArchivo = new Set();
         for (const f of validas) {
-          const t = porMov.get(`${f.sistcod}|${f.movcod}`) || [];
           const kIbs = `${f.comprobante}|${f.movcod}|${f.monedaCod}`;
-          if (t.length !== 1) f.motivo = t.length ? `Hay ${t.length} transacciones para el ${f.movcod} en el sistema ${f.sistcod}: revisar tgt_transaccion.` : `No se encontró la transacción del ${f.movcod} para el sistema ${f.sistcod} en Sybase.`;
-          else if (enIbs.has(kIbs)) f.motivo = `El ${f.movcod} del comprobante ${f.comprobante} ya está en IBS: no se ajusta.`;
+          if (enIbs.has(kIbs)) f.motivo = `El ${f.movcod} del comprobante ${f.comprobante} ya está en IBS: no se ajusta.`;
           else if (enPend.has(kIbs)) f.motivo = `El ${f.movcod} del comprobante ${f.comprobante} está en débitos pendientes: no se ajusta.`;
           else if (hechos.has(f.clave)) f.motivo = `El ajuste del ${f.movcod} del comprobante ${f.comprobante} ya se hizo antes: no se repite.`;
           else if (enArchivo.has(f.clave)) f.motivo = `Fila repetida en el archivo (comprobante ${f.comprobante}, ${f.movcod}, ${f.moneda}).`;
           else {
-            f.trancod = t[0].trancod;
-            f.tipoMovimiento = t[0].tipofunc === '1' ? 'Crédito' : 'Débito';
+            // La API recibe en Sistema el sistcod de la cuenta y en Transaccion el código
+            // de movimiento (25001, 25034...), no el trancod de tgt_transaccion.
+            f.trancod = f.movcod;
             enArchivo.add(f.clave);
           }
         }
@@ -348,4 +337,4 @@ async function ejecutar(c, d) {
 
 const FLOWS = [FLOW, FLOW_LOOP];
 
-module.exports = { FLOW, FLOW_LOOP, FLOWS, TIPOS_EJECUTABLES, TIPOS_EJECUTABLES_LOOP, movimientosLoop, perfilDe, leerArchivo, importeApi, fechaIso, movimientosFx, queryTransacciones, queryEnIbs, queryPendientes, ejecutar };
+module.exports = { FLOW, FLOW_LOOP, FLOWS, TIPOS_EJECUTABLES, TIPOS_EJECUTABLES_LOOP, movimientosLoop, perfilDe, leerArchivo, importeApi, fechaIso, movimientosFx, queryEnIbs, queryPendientes, ejecutar };
