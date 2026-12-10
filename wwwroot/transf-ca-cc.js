@@ -426,8 +426,8 @@
     for (const e of marcadas) {
       const par = parDe(e.tipo);
       const operacion = `Loop (${par.deb}-${par.cre})`;
-      // El débito va en la Caja de Ahorro del cliente (titular el cliente, contraparte el
-      // destinatario) y el crédito en la Cuenta Corriente del destinatario (al revés).
+      // Titular y CUIT: los del archivo de BankService (Titular / CUIT titular); la
+      // contraparte, el Destinatario / CUIT destinatario. Iguales en el débito y el crédito.
       const cliente = [e.titular || '', e.cuit || ''];
       const destino = [e.contraparteNombre || '', e.contraparteCuit || ''];
       const fila = (mov, cuenta, [titular, cuit], [cpNombre, cpCuit], detalle) =>
@@ -437,7 +437,7 @@
         lineas.push(fila(par.deb, e.cuenta || '', cliente, destino, `Débito ${par.deb} en la Caja de Ahorro del cliente. ${e.detalle}`));
       }
       const cc = (cuentas[par.cre] || {})[e.moneda] || '';
-      lineas.push(fila(par.cre, cc, destino, cliente, `Crédito ${par.cre} en la Cuenta Corriente ${cc || '(sin cuenta configurada)'}. ${e.detalle}`));
+      lineas.push(fila(par.cre, cc, cliente, destino, `Crédito ${par.cre} en la Cuenta Corriente ${cc || '(sin cuenta configurada)'}. ${e.detalle}`));
     }
     if (sinCuenta && !confirm(`${sinCuenta} operación(es) marcada(s) no tienen la Caja de Ahorro del cliente: el ajuste va a rechazar su débito. ¿Descargar igual?`)) return;
     downloadCsvExcel(`ajuste-loop-${estado.dia || estado.datos.rango.desde}.csv`, lineas);
