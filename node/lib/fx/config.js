@@ -68,6 +68,8 @@ module.exports = {
   // CUIT de los titulares fijos (el del cliente viene en cada orden de BankService).
   cuitTitulares: { cocos: '30708424478' },
   monedas: { ARS: '0', USD: '2' },
+  // Usuarios de proceso (cualquier otro = carga manual): 123123123 los del mismo día;
+  // 36077255 y 55555555 los del cierre.
   usuariosProceso: ['123123123', '36077255', '55555555'],
   estadosFinales: ['COMPLETED', 'FAILED'],
   // Órdenes que no se tienen en cuenta en la conciliación (ni en los indicadores ni
