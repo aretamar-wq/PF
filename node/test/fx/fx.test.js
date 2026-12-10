@@ -270,9 +270,9 @@ test('25034/25035: las órdenes sin 25001-25012 van a la sección de su side', (
       extra('50', '25034', '2', 1000), extra('50', '25035', '0', 1600000), // venta OK: débito USD, crédito pesos
       extra('52', '25035', '0', 1600000), // venta con el débito en pendientes
     ],
-    pendientes: [{ moncod: '2', cuecod: '5002', comprobante: '52', movcod: '25034', importe: 1000, fechaOrigen: '2026-10-01', motivo: 'Sin saldo' }],
+    pendientes: [{ moncod: '2', cuecod: '5002', comprobante: '52', movcod: '25034', importe: 1000, fechaOrigen: '2026-11-03', motivo: 'Sin saldo' }],
     ordenes: [o('10'), o('11'),
-      ...[o('40'), o('41', { ticket: '941' }), o('42'), o('43'), o('44'), o('45'), o('50', { side: 'SELL' }), o('51', { side: 'SELL' }), o('52', { side: 'SELL' })].map((x) => ({ ...x, fecha: '2026-10-01' }))],
+      ...[o('40'), o('41', { ticket: '941' }), o('42'), o('43'), o('44'), o('45'), o('50', { side: 'SELL' }), o('51', { side: 'SELL' }), o('52', { side: 'SELL' })].map((x) => ({ ...x, fecha: '2026-11-03' }))],
     config,
   });
   const clase = Object.fromEntries(r.ordenes.map((x) => [x.comprobante, x.clase]));
@@ -297,7 +297,7 @@ test('25034/25035: las órdenes sin 25001-25012 van a la sección de su side', (
   // El 25035 en pesos de la 43 (BUY) es de compra por su moneda: sale en la compra, no en la venta.
   assert.strictEqual(r.extras.find((x) => x.comprobante === '43' && x.movcod === '25035').lado, 'EXTRA_COMPRA');
   assert.strictEqual(calculo.semaforoExtra(ib).color, 'rojo');
-  const is = calculo.indicadoresExtra(r, '2026-10-01', defSell, config.movsExtra);
+  const is = calculo.indicadoresExtra(r, '2026-11-03', defSell, config.movsExtra);
   assert.deepStrictEqual([is.bs.completadas, is.bs.ok, is.bs.sinRegistro, is.bs.pendientes], [3, 1, 1, 1]);
   assert.deepStrictEqual([is.colores.deb, is.colores.cre], ['err', 'err']); // hay una sin registro
   assert.strictEqual(calculo.semaforoExtra(is).color, 'rojo');
@@ -378,7 +378,7 @@ test('fundedBy: TENANT se concilia contra 25001-25012 y BANK contra 25034/25035'
     ],
     pendientes: [],
     ordenes: [o('10', { fundedBy: 'TENANT' }), o('60', { fundedBy: 'TENANT' }), o('61', { fundedBy: 'BANK' }), o('62', { fundedBy: 'BANK' }), o('63', { fundedBy: 'TENANT' })]
-      .map((x) => ({ ...x, fecha: x.comprobante === '10' ? '2026-11-04' : '2026-10-01' })),
+      .map((x) => ({ ...x, fecha: x.comprobante === '10' ? '2026-11-04' : '2026-11-03' })),
     config,
   });
   const clase = Object.fromEntries(r.ordenes.map((x) => [x.comprobante, [x.clase, x.extraEstado || '']]));
@@ -394,4 +394,23 @@ test('fundedBy: TENANT se concilia contra 25001-25012 y BANK contra 25034/25035'
   // Los 25001-25006 de la 62 (BANK) no suman en compra: se cuentan aparte y ponen el semáforo en rojo.
   const ic = calculo.indicadores({ ...r, lados: config.lados }, null, config.lados[0]);
   assert.deepStrictEqual([ic.ibs['25001'].n, ic.deBank.comprobantes, calculo.estados(ic, config.lados[0]).deBank], [1, 1, 'err']);
+});
+
+test('25034/25035: la orden se busca el día del movimiento, días posteriores o un día antes', () => {
+  const r = conciliar({
+    movimientos: [
+      ...movsDe('10', 'BUY', 1600000, 1000),
+      extra('70', '25034', '0', 1600000), extra('70', '25035', '2', 1000), // orden del día anterior: cruza
+      extra('71', '25034', '0', 1600000), extra('71', '25035', '2', 1000), // orden de dos días después: cruza
+      extra('72', '25034', '0', 1600000), extra('72', '25035', '2', 1000), // orden de dos días antes: no cruza
+    ],
+    pendientes: [],
+    ordenes: [o('10'), o('70', { fundedBy: 'BANK', fecha: '2026-11-03' }), o('71', { fundedBy: 'BANK', fecha: '2026-11-06' }), o('72', { fundedBy: 'BANK', fecha: '2026-11-02' })],
+    config,
+  });
+  const est = Object.fromEntries(r.ordenes.map((x) => [x.comprobante, x.extraEstado || '']));
+  assert.deepStrictEqual([est['70'], est['71']], ['ok', 'ok']);
+  assert.notStrictEqual(est['72'], 'ok');
+  const sinOp = r.excepciones.find((e) => e.comprobante === '72' && e.tipo === TIPOS.EXTRA_SIN_OPERACION);
+  assert.match(sinOp.detalle, /orden fxo_72 de BankService del 02\/11\/2026, que es anterior al día antes del movimiento/);
 });
