@@ -353,10 +353,12 @@ async function handleProfilesDelete(parsedUrl, res, session) {
   writeJsonResponse(res, 200, { ok: true });
 }
 
-function handleFlowsGet(res) {
+function handleFlowsGet(res, session) {
   // "hidden": true saca un flow de esta lista sin sacarle la posibilidad de
   // ejecutarlo por nombre vía /api/run — ver Flows/recupera-cuentas-sql.json.
-  const flows = flowStore.getFlows(flowsDir).filter((f) => !f.hidden);
+  // Los flows de ajuste ("grupo": "ajustes") solo los ve el admin.
+  const verAjustes = securityStore.testRoleCanRunAjustes(session.role);
+  const flows = flowStore.getFlows(flowsDir).filter((f) => !f.hidden && (f.grupo !== 'ajustes' || verAjustes));
   const summary = flows.map((f) => ({
     name: f.name,
     description: f.description,
@@ -401,6 +403,11 @@ async function handleRun(req, res, session) {
       `EJECUCIÓN DENEGADA usuario='${session.username}' rol='${session.role}' flow='${selectedFlow.name}' (rol sin permiso para ejecutar)`
     );
     writeJsonResponse(res, 403, { error: `Tu rol ('${session.role}') no tiene permiso para ejecutar flows.` });
+    return;
+  }
+  if (selectedFlow.grupo === 'ajustes' && !securityStore.testRoleCanRunAjustes(session.role)) {
+    securityStore.writeSecurityLog(logsDir, `EJECUCIÓN DENEGADA usuario='${session.username}' rol='${session.role}' flow='${selectedFlow.name}' (ajustes: solo admin)`);
+    writeJsonResponse(res, 403, { error: 'Los ajustes solo los puede ejecutar el rol admin.' });
     return;
   }
   const inputValues = {};
@@ -2082,6 +2089,11 @@ async function handleCorridasPost(req, res, session) {
     writeJsonResponse(res, 400, { error: `El flow '${payload.flowName}' no se procesa como corrida en el servidor.` });
     return;
   }
+  if (flow.grupo === 'ajustes' && !securityStore.testRoleCanRunAjustes(session.role)) {
+    securityStore.writeSecurityLog(logsDir, `CORRIDA DENEGADA usuario='${session.username}' rol='${session.role}' flow='${flow.name}' (ajustes: solo admin)`);
+    writeJsonResponse(res, 403, { error: 'Los ajustes solo los puede ejecutar el rol admin.' });
+    return;
+  }
   const profiles = await profileStore.getProfiles(rootDir);
   const eligePerfil = securityStore.testRoleCanManageProfiles(session.role);
   const perfil = eligePerfil ? profiles.find((p) => p.name === payload.profileName) || null : perfilPredeterminado(profiles);
@@ -2133,10 +2145,12 @@ function handleCorridasGet(parsedUrl, res, session) {
     writeJsonResponse(res, 403, { error: `Tu rol ('${session.role}') no tiene permiso para ejecutar flows.` });
     return;
   }
+  // Las corridas de ajustes solo las ve el admin.
+  const visible = (c) => c.flow.grupo !== 'ajustes' || securityStore.testRoleCanRunAjustes(session.role);
   const id = parsedUrl.searchParams.get('id');
   if (id) {
     const c = corridas.get(id);
-    if (!c) {
+    if (!c || !visible(c)) {
       writeJsonResponse(res, 404, { error: 'Corrida no encontrada (puede haberse reiniciado el servicio).' });
       return;
     }
@@ -2145,7 +2159,7 @@ function handleCorridasGet(parsedUrl, res, session) {
     return;
   }
   limpiarCorridasViejas();
-  const lista = [...corridas.values()].sort((a, b) => b.iniciada - a.iniciada).map((c) => vistaCorrida(c));
+  const lista = [...corridas.values()].filter(visible).sort((a, b) => b.iniciada - a.iniciada).map((c) => vistaCorrida(c));
   writeJsonResponse(res, 200, { corridas: lista });
 }
 
@@ -2432,7 +2446,7 @@ async function handleRequest(req, res) {
     }
     if (method === 'POST' && pathname === '/api/profiles') return void (await handleProfilesPost(req, res, session));
     if (method === 'DELETE' && pathname === '/api/profiles') return void (await handleProfilesDelete(parsedUrl, res, session));
-    if (method === 'GET' && pathname === '/api/flows') return void handleFlowsGet(res);
+    if (method === 'GET' && pathname === '/api/flows') return void handleFlowsGet(res, session);
     if (method === 'POST' && pathname === '/api/run') return void (await handleRun(req, res, session));
     if (method === 'POST' && pathname === '/api/save-output') return void (await handleSaveOutput(req, res, session));
     if (method === 'POST' && pathname === '/api/append-output') return void (await handleAppendOutput(req, res, session));
