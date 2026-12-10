@@ -7,7 +7,24 @@
 (function () {
   const C = window.TransfCaCcCalculo;
   const $ = (id) => document.getElementById(id);
-  const estado = { datos: null, dia: '', orden: { campo: 'fecha', asc: true }, historia: null, historiaClave: '', feriados: new Set() };
+  const estado = { datos: null, dia: '', orden: { campo: 'fecha', asc: true }, historia: null, historiaClave: '', feriados: new Set(), marcadas: new Set() };
+
+  // Ajustes (solo admin): se marcan las excepciones a ajustar y "Descargar para ajuste"
+  // baja un archivo con una fila por movimiento que falta, en el formato que levanta el
+  // flow "Ajuste de conciliación Loop - File": "Falta el crédito 25031/25033" es el
+  // crédito en la Cuenta Corriente de su moneda y "APPROVED sin registro en IBS" es el
+  // débito 25030/25032 en la Caja de Ahorro del cliente más el crédito.
+  const AJUSTABLES = ['Falta el crédito 25031', 'Falta el crédito 25033', 'APPROVED sin registro en IBS'];
+  const sinPar = (tipo) => String(tipo || '').replace(/\s*\(\d{5}-\d{5}\)\s*$/, '').trim();
+  const parDe = (tipo) => {
+    const m = /\((\d{5})-(\d{5})\)\s*$/.exec(String(tipo || ''));
+    return m ? { deb: m[1], cre: m[2] } : { deb: '25030', cre: '25031' };
+  };
+  const puedeAjustar = () => !!(typeof state !== 'undefined' && state.currentUser && state.currentUser.role === 'admin');
+  const esAjustable = (e) => AJUSTABLES.includes(sinPar(e.tipo));
+  const claveExc = (e) => [e.tipo, e.comprobante, e.moneda, e.cuenta, e.fecha].join('|');
+  const COLUMNAS_EXC = [['tipo', 'Tipo'], ['comprobante', 'Comprobante', 'num'], ['cuenta', 'Cuenta', 'num'], ['cuit', 'CUIT'], ['moneda', 'Moneda'],
+    ['fecha', 'Fecha'], ['importe', 'Importe', 'num'], ['usuario', 'Usuario'], ['estadoBs', 'Estado BankService'], ['detalle', 'Detalle']];
 
   // --- Formato (es-AR) ----------------------------------------------------------
   const fmtNum = (n) => Number(n || 0).toLocaleString('es-AR');
@@ -110,6 +127,7 @@
         return;
       }
       estado.datos = data;
+      estado.marcadas = new Set();
       estado.dia = fecha;
       prepararFiltros();
       pintarUltimaCarga(data.ultimaCarga);
@@ -363,19 +381,79 @@
     return filas;
   }
 
+  // Encabezado de la tabla de excepciones (con la columna de marcas para el admin).
+  function pintarEncabezadoExc(ajustar, filas) {
+    const visibles = filas.filter(esAjustable);
+    const todas = visibles.length > 0 && visibles.every((e) => estado.marcadas.has(claveExc(e)));
+    const marcaTh = ajustar ? `<th><input type="checkbox" id="tccAjusteTodas"${todas ? ' checked' : ''}${visibles.length ? '' : ' disabled'} title="Marcar todas las que se pueden ajustar" aria-label="Marcar todas para ajuste" /></th>` : '';
+    const { campo, asc } = estado.orden;
+    $('tccExc').querySelector('thead').innerHTML = `<tr>${marcaTh}${COLUMNAS_EXC.map(([c, titulo, clase]) => `<th class="ordenable${clase ? ` ${clase}` : ''}" data-orden="${c}">${titulo}${c === campo ? (asc ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr>`;
+    const todasEl = $('tccAjusteTodas');
+    if (todasEl) {
+      todasEl.addEventListener('change', () => {
+        for (const e of visibles) {
+          if (todasEl.checked) estado.marcadas.add(claveExc(e));
+          else estado.marcadas.delete(claveExc(e));
+        }
+        pintarExcepciones(excepcionesDelDia());
+      });
+    }
+    actualizarBotonAjuste();
+  }
+
+  function marcadasDelDia() {
+    if (!estado.datos) return [];
+    return excepcionesDelDia().filter((e) => esAjustable(e) && estado.marcadas.has(claveExc(e)));
+  }
+  function actualizarBotonAjuste() {
+    const btn = $('tccAjusteBtn');
+    btn.style.display = puedeAjustar() && estado.datos ? '' : 'none';
+    const n = marcadasDelDia().length;
+    btn.disabled = n === 0;
+    btn.textContent = n ? `Descargar para ajuste (${n})` : 'Descargar para ajuste';
+  }
+
+  // Una fila por movimiento que falta, con las columnas del archivo de excepciones de FX
+  // (las que levanta el ajuste): Tipo;Operación;Comprobante;Movimiento;Titular;Cuenta;...
+  function descargarAjuste() {
+    const marcadas = marcadasDelDia();
+    if (marcadas.length === 0) return;
+    const cuentas = estado.datos.cuentasCredito || {};
+    const imp = (c) => (c == null ? '' : (c / 100).toFixed(2).replace('.', ','));
+    const lineas = [csvExcelLine(['Tipo', 'Operación', 'Comprobante', 'Movimiento', 'Titular', 'Cuenta', 'CUIT', 'Moneda', 'Fecha', 'Importe', 'Usuario', 'Estado BankService', 'Detalle'])];
+    let sinCuenta = 0;
+    for (const e of marcadas) {
+      const par = parDe(e.tipo);
+      const operacion = `Loop (${par.deb}-${par.cre})`;
+      const fila = (mov, cuenta, detalle) => csvExcelLine([e.tipo, operacion, e.comprobante, mov, '', cuenta, e.cuit, e.moneda, dmy(e.fecha), imp(e.importe), e.usuario, e.estadoBs, detalle]);
+      if (sinPar(e.tipo) === 'APPROVED sin registro en IBS') {
+        if (!/^\d+$/.test(String(e.cuenta || ''))) sinCuenta++;
+        lineas.push(fila(par.deb, e.cuenta || '', `Débito ${par.deb} en la Caja de Ahorro del cliente. ${e.detalle}`));
+      }
+      const cc = (cuentas[par.cre] || {})[e.moneda] || '';
+      lineas.push(fila(par.cre, cc, `Crédito ${par.cre} en la Cuenta Corriente ${cc || '(sin cuenta configurada)'}. ${e.detalle}`));
+    }
+    if (sinCuenta && !confirm(`${sinCuenta} operación(es) marcada(s) no tienen la Caja de Ahorro del cliente: el ajuste va a rechazar su débito. ¿Descargar igual?`)) return;
+    downloadCsvExcel(`ajuste-loop-${estado.dia || estado.datos.rango.desde}.csv`, lineas);
+  }
+
   function pintarExcepciones(lista) {
     const filas = excepcionesVisibles(lista);
-    const { campo, asc } = estado.orden;
     $('tccExcCuenta').textContent = `${fmtNum(filas.length)} de ${fmtNum(lista.length)} excepciones`;
     const monedaCod = (m) => (m === 'USD' ? '2' : '0');
-    $('tccExc').querySelector('tbody').innerHTML = filas.slice(0, 5000).map((e) => `<tr>
+    const ajustar = puedeAjustar();
+    pintarEncabezadoExc(ajustar, filas);
+    const marca = (e) => {
+      if (!ajustar) return '';
+      if (!esAjustable(e)) return '<td></td>';
+      const k = claveExc(e);
+      return `<td><input type="checkbox" class="tcc-ajuste" data-clave="${esc(k)}"${estado.marcadas.has(k) ? ' checked' : ''} aria-label="Marcar para ajuste" /></td>`;
+    };
+    $('tccExc').querySelector('tbody').innerHTML = filas.slice(0, 5000).map((e) => `<tr>${marca(e)}
       <td><span class="tcc-pill" style="background:${colorTipo(e.tipo)}">${esc(e.tipo)}</span></td>
       <td class="num">${esc(e.comprobante)}</td><td class="num">${esc(e.cuenta || '—')}</td><td class="mono">${esc(e.cuit || '—')}</td><td>${esc(e.moneda)}</td>
       <td>${esc(dmy(e.fecha))}</td><td class="num">${e.importe == null ? '—' : esc(dinero(monedaCod(e.moneda), e.importe))}</td>
       <td>${esc(e.usuario || '—')}</td><td>${esc(e.estadoBs || '—')}</td><td class="detalle">${esc(e.detalle)}</td></tr>`).join('');
-    document.querySelectorAll('#tccExc th.ordenable').forEach((th) => {
-      th.textContent = th.textContent.replace(/ [▲▼]$/, '') + (th.dataset.orden === campo ? (asc ? ' ▲' : ' ▼') : '');
-    });
   }
 
   // Clic en una barra: la toma como fecha a conciliar (hay que apretar Conciliar).
@@ -501,9 +579,21 @@
   $('tccSoloPendientes').addEventListener('change', pintarPeriodo);
   $('tccPdfBtn').addEventListener('click', descargarPdf);
   $('tccExcBuscar').addEventListener('input', () => estado.datos && pintarExcepciones(excepcionesDelDia()));
-  document.querySelectorAll('#tccExc th.ordenable').forEach((th) => th.addEventListener('click', () => {
+  pintarEncabezadoExc(false, []);
+  // Orden por columna (delegado: el encabezado se vuelve a armar en cada pintado).
+  $('tccExc').querySelector('thead').addEventListener('click', (ev) => {
+    const th = ev.target.closest('th.ordenable');
+    if (!th) return;
     const campo = th.dataset.orden;
     estado.orden = { campo, asc: estado.orden.campo === campo ? !estado.orden.asc : true };
     if (estado.datos) pintarExcepciones(excepcionesDelDia());
-  }));
+  });
+  $('tccExc').querySelector('tbody').addEventListener('change', (ev) => {
+    const cb = ev.target.closest('input.tcc-ajuste');
+    if (!cb) return;
+    if (cb.checked) estado.marcadas.add(cb.dataset.clave);
+    else estado.marcadas.delete(cb.dataset.clave);
+    pintarEncabezadoExc(puedeAjustar(), excepcionesVisibles(excepcionesDelDia()));
+  });
+  $('tccAjusteBtn').addEventListener('click', descargarAjuste);
 })();

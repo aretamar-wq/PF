@@ -13,6 +13,12 @@ module.exports = {
     { clave: 'g2', titulo: 'IBS - Pago de Servicios (25032 - 25033)', etiqueta: '25032-25033', movDebito: '25032', movCredito: '25033' },
   ],
   movimientos: ['25030', '25031', '25032', '25033'],
+  // Cuentas Corrientes (sistema 3) donde van los créditos, por moneda: las usa el
+  // flow "Ajuste de conciliación Loop - File" (ver lib/ajusteConciliacion.js).
+  cuentasCredito: {
+    25031: { ARS: '11000492', USD: '11000493' },
+    25033: { ARS: '11000565', USD: '11000565' },
+  },
   sistCliente: '5',
   // Partida de 1 centavo: accimp <= 0,011 (en centavos, <= 1).
   maxCentavo: 1,
