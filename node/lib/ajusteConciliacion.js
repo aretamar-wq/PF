@@ -16,10 +16,17 @@
 // Las filas que no se ejecutan van al archivo de error con el motivo.
 
 const fxConfig = require('./fx/config');
+const loopConfig = require('./transfCaCc/config');
 const { csvEscape, generateIdMensaje } = require('./corridaCsv');
 
 const FLOW = 'Ajuste de conciliación FX - File';
+const FLOW_LOOP = 'Ajuste de conciliación Loop - File';
 const TIPOS_EJECUTABLES = ['Falta el débito 25034 o el crédito 25035', 'COMPLETED sin registro en IBS', 'Faltan movimientos en IBS'];
+// Conciliación Loop: el archivo de ajuste trae una fila por movimiento (el débito
+// 25030/25032 en la Caja de Ahorro del cliente y el crédito 25031/25033 en la Cuenta
+// Corriente de la moneda). Los tipos de 25032/25033 vienen con "(25032-25033)" al final.
+const TIPOS_EJECUTABLES_LOOP = ['Falta el crédito 25031', 'Falta el crédito 25033', 'APPROVED sin registro en IBS'];
+const sinPar = (tipo) => String(tipo || '').replace(/\s*\(\d{5}-\d{5}\)\s*$/, '').trim();
 const OUT_HEADERS = ['comprobante', 'movimiento', 'tipoMovimiento', 'cuenta', 'moneda', 'importe', 'fecha', 'titular', 'cuit', 'idMensaje', 'realizado', 'resultado'];
 
 // Movimientos de la conciliación FX: sistema de la cuenta (3 = Cuenta Corriente para
@@ -30,6 +37,27 @@ function movimientosFx(config = fxConfig) {
   if (config.movsExtra) for (const x of [config.movsExtra.debito, config.movsExtra.credito]) m.set(x.cod, { sistcod: '5', cuentaFija: '' });
   return m;
 }
+
+// Movimientos de la conciliación Loop: débitos en la Caja de Ahorro del cliente (5) y
+// créditos en la Cuenta Corriente de su moneda (3, config.cuentasCredito).
+function movimientosLoop(config = loopConfig) {
+  const m = new Map();
+  for (const g of config.grupos) {
+    m.set(g.movDebito, { sistcod: '5', cuentaFija: '' });
+    m.set(g.movCredito, { sistcod: '3', cuentaFija: (config.cuentasCredito || {})[g.movCredito] || '' });
+  }
+  return m;
+}
+
+// Por flow: qué movimientos y qué tipos de excepción ajusta.
+function perfilDe(flowName, d = {}) {
+  if (flowName === FLOW_LOOP) return { movs: movimientosLoop(d.loopConfig || loopConfig), tipos: TIPOS_EJECUTABLES_LOOP, nombre: 'Loop', monedas: (d.loopConfig || loopConfig).monedas };
+  const cfg = d.fxConfig || fxConfig;
+  return { movs: movimientosFx(cfg), tipos: TIPOS_EJECUTABLES, nombre: 'FX', monedas: cfg.monedas };
+}
+
+// Cuenta fija del movimiento en esa moneda ('' si va en la cuenta del cliente).
+const cuentaFijaDe = (mov, moneda) => (!mov.cuentaFija ? '' : typeof mov.cuentaFija === 'string' ? mov.cuentaFija : mov.cuentaFija[moneda] || '');
 
 // --- Archivo ------------------------------------------------------------------------
 
@@ -127,9 +155,9 @@ const entero = (v) => {
 // corridaCsv: querySybase(sql), ajustesHechos(claves) -> [clave], registrarAjuste(rec).
 async function ejecutar(c, d) {
   const ahora = d.ahora || (() => Date.now());
-  const config = d.fxConfig || fxConfig;
-  const movsFx = movimientosFx(config);
-  const monedas = config.monedas || { ARS: '0', USD: '2' };
+  const perfil = perfilDe(c.flow.name, d);
+  const movsFx = perfil.movs;
+  const monedas = perfil.monedas || { ARS: '0', USD: '2' };
   const texto = (t) => { c.texto = t; c.actualizada = ahora(); };
   const terminar = (estado, t) => { c.estado = estado; c.finalizada = ahora(); texto(t); };
   const okRows = [];
@@ -197,11 +225,13 @@ async function ejecutar(c, d) {
       f.importeApi = importeApi(f.importe);
       f.fechaIso = fechaIso(f.fecha);
       f.monedaCod = monedas[f.moneda];
-      if (!TIPOS_EJECUTABLES.includes(f.tipo)) f.motivo = `Tipo de excepción "${f.tipo}": no es un movimiento faltante, no se ajusta.`;
-      else if (!mov) f.motivo = `Movimiento "${f.movcod}" no es de la conciliación FX.`;
+      const fija = mov ? cuentaFijaDe(mov, f.moneda) : '';
+      if (!perfil.tipos.includes(sinPar(f.tipo))) f.motivo = `Tipo de excepción "${f.tipo}": no es un movimiento faltante, no se ajusta.`;
+      else if (!mov) f.motivo = `Movimiento "${f.movcod}" no es de la conciliación ${perfil.nombre}.`;
       else if (!/^\d+$/.test(f.comprobante)) f.motivo = `Comprobante inválido "${f.comprobante}".`;
       else if (!/^\d+$/.test(f.cuenta)) f.motivo = f.cuenta ? `Cuenta "${f.cuenta}" ambigua o inválida: completá una sola cuenta.` : 'Falta la cuenta.';
-      else if (mov.cuentaFija && f.cuenta !== mov.cuentaFija) f.motivo = `El ${f.movcod} va en la cuenta ${mov.cuentaFija} y la fila dice ${f.cuenta}.`;
+      else if (mov.cuentaFija && !fija) f.motivo = `No hay cuenta configurada para el ${f.movcod} en ${f.moneda}.`;
+      else if (fija && f.cuenta !== fija) f.motivo = `El ${f.movcod} en ${f.moneda} va en la cuenta ${fija} y la fila dice ${f.cuenta}.`;
       else if (f.monedaCod == null) f.motivo = `Moneda "${f.moneda}" inválida.`;
       else if (!f.importeApi) f.motivo = `Importe "${f.importe}" inválido.`;
       else if (!f.fechaIso) f.motivo = `Fecha "${f.fecha}" inválida (dd/mm/aaaa).`;
@@ -310,4 +340,6 @@ async function ejecutar(c, d) {
   return c;
 }
 
-module.exports = { FLOW, TIPOS_EJECUTABLES, leerArchivo, importeApi, fechaIso, movimientosFx, queryTransacciones, queryEnIbs, queryPendientes, ejecutar };
+const FLOWS = [FLOW, FLOW_LOOP];
+
+module.exports = { FLOW, FLOW_LOOP, FLOWS, TIPOS_EJECUTABLES, TIPOS_EJECUTABLES_LOOP, movimientosLoop, perfilDe, leerArchivo, importeApi, fechaIso, movimientosFx, queryTransacciones, queryEnIbs, queryPendientes, ejecutar };
