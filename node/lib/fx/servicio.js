@@ -7,7 +7,7 @@
 const config = require('./config');
 const ibs = require('../transfCaCc/ibs');
 const bankservice = require('./bankservice');
-const { conciliar } = require('./conciliar');
+const { conciliar, diaHabilAnterior, diaHabilSiguiente } = require('./conciliar');
 const calculo = require('../../../wwwroot/fx-calculo');
 const { aDiaHabil, agregarSaldos } = require('../transfCaCc/servicio');
 
@@ -206,10 +206,11 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
 
   // 25034/25035 de las órdenes que se concilian contra esa sección (fundedBy BANK, o sin
   // fundedBy y sin 25001-25012) que no están en el día: se buscan por comprobante y por
-  // ticket el día anterior a la orden y el día siguiente (ver la ventana en
+  // ticket el día hábil anterior a la orden y el hábil siguiente (ver la ventana en
   // conciliar.js), aunque se concilie hoy. En IBS el número de comprobante se repite
   // entre días: de otro día solo se toma un movimiento si es de esa orden, o sea si su
-  // importe es el de la orden en su moneda y su fecha está a un día de la orden. Los
+  // importe es el de la orden en su moneda y su fecha está entre el día hábil anterior y el
+  // hábil siguiente a la orden. Los
   // demás (de otra operación con el mismo número) se descartan.
   if (config.movsExtra) {
     const codExtraSet = new Set([config.movsExtra.debito.cod, config.movsExtra.credito.cod]);
@@ -233,16 +234,17 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
         ordenesPorNro.get(n).push(o);
       }
       const monedaUsd = String(config.monedas.USD);
+      const fer = feriados || new Set();
       const esDeLaOrden = (m) => (ordenesPorNro.get(m.comprobante) || []).some((o) =>
-        m.fecha >= sumarDias(o.fecha, -1) && m.fecha <= sumarDias(o.fecha, 1) && m.importe === (String(m.moncod) === monedaUsd ? o.usd : o.ars));
+        m.fecha >= diaHabilAnterior(o.fecha, fer) && m.fecha <= diaHabilSiguiente(o.fecha, fer) && m.importe === (String(m.moncod) === monedaUsd ? o.usd : o.ars));
       let encontrados = 0;
       let descartados = 0;
       try {
         for (let i = 0; i < buscarExtra.length; i += 200) {
           const lote = buscarExtra.slice(i, i + 200);
           const fechas = lote.map((o) => o.fecha).sort();
-          const ventanaDesde = sumarDias(fechas[0], -1);
-          const ventanaHasta = [sumarDias(fechas[fechas.length - 1], 2), manana].sort()[0];
+          const ventanaDesde = diaHabilAnterior(fechas[0], fer);
+          const ventanaHasta = [sumarDias(diaHabilSiguiente(fechas[fechas.length - 1], fer), 1), manana].sort()[0];
           const filasIbs = await querySybase(consultaPosteriores(ventanaDesde, ventanaHasta, [...new Set(lote.flatMap(nrosDe))]));
           for (const m of ibs.normalizarMovimientos(filasIbs, config).movimientos) {
             if (!codExtraSet.has(m.movcod)) continue;
@@ -257,7 +259,7 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
             encontrados++;
           }
         }
-        avisos.push(`IBS: se buscaron 25034/25035 del día anterior y del siguiente para ${buscarExtra.length} orden(es); se tomaron ${encontrados}` +
+        avisos.push(`IBS: se buscaron 25034/25035 del día hábil anterior y del siguiente para ${buscarExtra.length} orden(es); se tomaron ${encontrados}` +
           `${descartados ? ` y se descartaron ${descartados} de otras operaciones con el mismo número (importe distinto al de la orden)` : ''}.`);
       } catch (err) {
         avisos.push(`No se pudieron buscar los 25034/25035 de otros días: ${err.message}`);
@@ -265,7 +267,7 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
     }
   }
 
-  const r = conciliar({ movimientos: mov.movimientos, pendientes: pend.pendientes, ordenes, config });
+  const r = conciliar({ movimientos: mov.movimientos, pendientes: pend.pendientes, ordenes, config, feriados: feriados || new Set() });
   await completarCuentas(querySybase, r.excepciones, avisos);
   // En pantalla y en el PDF primero la compra del banco (SELL del cliente) y después la venta.
   const ordenBanco = (lista) => [...lista].sort((a, b) => (a.side || a.lado) === 'SELL' ? -1 : (b.side || b.lado) === 'SELL' ? 1 : 0);
