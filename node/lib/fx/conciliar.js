@@ -38,16 +38,23 @@ const AMARILLAS = [TIPOS.PENDIENTE, TIPOS.PENDIENTE_CON_SALDO, TIPOS.PENDIENTE_S
 
 const pesos = (c) => (c / 100).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dinero = (moneda, c) => `${moneda === 'USD' ? 'US$' : '$'} ${pesos(c)}`;
-// Día anterior de una fecha aaaa-mm-dd.
-const diaAntes = (iso) => {
+// Día hábil anterior / siguiente de una fecha aaaa-mm-dd (sin sábados, domingos ni
+// feriados).
+function diaHabil(iso, paso, feriados = new Set()) {
   const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
   if (Number.isNaN(d.getTime())) return '';
-  d.setUTCDate(d.getUTCDate() - 1);
+  for (let i = 0; i < 30; i++) {
+    d.setUTCDate(d.getUTCDate() + paso);
+    const f = d.toISOString().slice(0, 10);
+    if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6 && !feriados.has(f)) return f;
+  }
   return d.toISOString().slice(0, 10);
-};
+}
+const diaHabilAnterior = (iso, feriados) => diaHabil(iso, -1, feriados);
+const diaHabilSiguiente = (iso, feriados) => diaHabil(iso, 1, feriados);
 const dmy = (iso) => String(iso || '').slice(0, 10).split('-').reverse().join('/');
 
-function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
+function conciliar({ movimientos: todosMovs, pendientes, ordenes, config, feriados = new Set() }) {
   // Los 25034/25035 (config.movsExtra) se concilian aparte, por side (config.extras):
   // las órdenes COMPLETED sin ningún movimiento de compra/venta (25001-25012) ni débito
   // pendiente de esos movimientos se buscan en los 25034/25035 (ver más abajo).
@@ -297,14 +304,14 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
   // de otra orden no se cruza con la equivocada.
   //
   // Ventana de fechas (solo 25034/25035): la orden de BankService tiene que ser del día
-  // del movimiento, de días posteriores o de un día antes (fecha de la orden >= fecha
-  // del movimiento - 1 día). Una orden más vieja con el mismo número no se cruza.
+  // del movimiento, de días posteriores o del día hábil anterior (fecha de la orden >=
+  // día hábil anterior al movimiento). Una orden más vieja con el mismo número no se cruza.
   const elegirOrden = (comprobante, side, fechaMov, lista = []) => {
     let cands = [];
     if (ops.has(comprobante)) cands.push({ o: ops.get(comprobante), por: 'comprobante' });
     if (opsTicket.has(comprobante) && !cands.some((c) => c.o.id === opsTicket.get(comprobante).id)) cands.push({ o: opsTicket.get(comprobante), por: 'ticket' });
     if (fechaMov) {
-      const desde = diaAntes(fechaMov);
+      const desde = diaHabilAnterior(fechaMov, feriados);
       const enVentana = cands.filter((c) => !c.o.fecha || c.o.fecha >= desde);
       if (cands.length > 0 && enVentana.length === 0) return { o: null, por: '', fueraDeVentana: cands[0].o };
       cands = enVentana;
@@ -471,7 +478,7 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
     const x0 = lista[0];
     const fuera = (ordenDeComp.get(comprobante) || {}).fueraDeVentana;
     const motivo = fuera
-      ? `El número coincide con la orden ${fuera.id} de BankService del ${dmy(fuera.fecha)}, que es anterior al día antes del movimiento (se buscan órdenes del día del movimiento, posteriores o de un día antes): no se cruza.`
+      ? `El número coincide con la orden ${fuera.id} de BankService del ${dmy(fuera.fecha)}, que es anterior al día hábil anterior al movimiento (se buscan órdenes del día del movimiento, posteriores o del día hábil anterior): no se cruza.`
       : 'El comprobante no figura en BankService FX ni como receiptNumber ni como ticketNumber.';
     exc(TIPOS.EXTRA_SIN_OPERACION, { comprobante, lado: x0.lado, cuenta: x0.cuecod, moneda: x0.moneda, fecha: x0.fecha, importe: x0.importe, usuario: x0.usuario, detalle: `${motivo} IBS tiene ${desc(lista)}.` });
     for (const x of lista) x.clase = 'diferencia';
@@ -480,4 +487,4 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
   return { corte: { ultimoDiaIbs, mayorComprobante }, movimientos: movs, extras, pendientes: pendientesOut, ordenes: clasificadas, excepciones };
 }
 
-module.exports = { conciliar, TIPOS, ROJAS, AMARILLAS };
+module.exports = { conciliar, TIPOS, ROJAS, AMARILLAS, diaHabilAnterior, diaHabilSiguiente };

@@ -412,7 +412,7 @@ test('25034/25035: la orden se busca el día del movimiento, días posteriores o
   assert.deepStrictEqual([est['70'], est['71']], ['ok', 'ok']);
   assert.notStrictEqual(est['72'], 'ok');
   const sinOp = r.excepciones.find((e) => e.comprobante === '72' && e.tipo === TIPOS.EXTRA_SIN_OPERACION);
-  assert.match(sinOp.detalle, /orden fxo_72 de BankService del 02\/11\/2026, que es anterior al día antes del movimiento/);
+  assert.match(sinOp.detalle, /orden fxo_72 de BankService del 02\/11\/2026, que es anterior al día hábil anterior al movimiento/);
 });
 
 test('25034/25035: con el número en dos órdenes (receipt y ticket) se elige la del mismo importe', () => {
@@ -425,4 +425,30 @@ test('25034/25035: con el número en dos órdenes (receipt y ticket) se elige la
   });
   assert.deepStrictEqual(r.extras.map((x) => [x.ordenId, x.encontradoPor]), [['fxo_81', 'ticket'], ['fxo_81', 'ticket']]);
   assert.strictEqual(r.ordenes.find((x) => x.id === 'fxo_81').extraEstado, 'ok');
+});
+
+test('25034/25035: la ventana es de un día hábil hacia atrás (sin fines de semana ni feriados)', () => {
+  const lunes = (x) => ({ ...x, fecha: '2026-11-09' });
+  const r = conciliar({
+    movimientos: [
+      ...movsDe('10', 'BUY', 1600000, 1000, { fecha: '2026-11-09' }),
+      lunes(extra('85', '25034', '0', 1600000)), lunes(extra('85', '25035', '2', 1000)), // orden del viernes: cruza
+      lunes(extra('86', '25034', '0', 1600000)), lunes(extra('86', '25035', '2', 1000)), // orden del jueves: no cruza
+    ],
+    pendientes: [],
+    ordenes: [o('10', { fecha: '2026-11-09' }), o('85', { fundedBy: 'BANK', fecha: '2026-11-06' }), o('86', { fundedBy: 'BANK', fecha: '2026-11-05' })],
+    config,
+  });
+  const est = Object.fromEntries(r.ordenes.map((x) => [x.comprobante, x.extraEstado || '']));
+  assert.strictEqual(est['85'], 'ok');
+  assert.notStrictEqual(est['86'], 'ok');
+  // Con el viernes feriado, el hábil anterior al lunes es el jueves: la 86 cruza.
+  const r2 = conciliar({
+    movimientos: [...movsDe('10', 'BUY', 1600000, 1000, { fecha: '2026-11-09' }), lunes(extra('86', '25034', '0', 1600000)), lunes(extra('86', '25035', '2', 1000))],
+    pendientes: [],
+    ordenes: [o('10', { fecha: '2026-11-09' }), o('86', { fundedBy: 'BANK', fecha: '2026-11-05' })],
+    config,
+    feriados: new Set(['2026-11-06']),
+  });
+  assert.strictEqual(r2.ordenes.find((x) => x.comprobante === '86').extraEstado, 'ok');
 });
