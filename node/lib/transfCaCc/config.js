@@ -23,8 +23,9 @@ module.exports = {
   // Partida de 1 centavo: accimp <= 0,011 (en centavos, <= 1).
   maxCentavo: 1,
   // Usuarios que cargan movimientos por proceso (cualquier otro = carga manual):
-  // 123123123 los débitos del mismo día, 36077255 los que salen de pendientes.
-  usuariosProceso: ['123123123', '36077255'],
+  // 123123123 los débitos del mismo día, 36077255 los que salen de pendientes y
+  // 55555555 los que se hacen por la API (ApiCore, incluidos los ajustes).
+  usuariosProceso: ['123123123', '36077255', '55555555'],
   monedas: { ARS: '0', USD: '2' },
   etiquetaMoneda: { 0: 'ARS', 2: 'USD' },
   // Dígitos 9 y 10 del CBU origen según la moneda.
