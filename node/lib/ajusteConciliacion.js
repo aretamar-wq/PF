@@ -123,6 +123,10 @@ function fechaIso(v) {
 
 // Texto para los renglones: sin comillas, barras ni caracteres de control (el body es JSON).
 const textoSeguro = (s, max = 60) => String(s || '').replace(/["\\\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
+function renglon1(tipoMovimiento, cuit) {
+  const nro = textoSeguro(cuit, 20);
+  return `${tipoMovimiento === 'Crédito' ? 'Benef' : 'Orig.'}: ${/^3[034]/.test(nro) ? 'CUIT' : 'CUIL'} Nro.: ${nro}`;
+}
 
 // --- Consultas a Sybase (una sola de cada una para todo el archivo) -----------------
 
@@ -285,8 +289,10 @@ async function ejecutar(c, d) {
           ajusteSistema: f.sistcod, ajusteMoneda: f.monedaCod, ajusteCuenta: f.cuenta, ajusteTransaccion: f.trancod,
           ajusteFecha: f.fechaIso, ajusteImporte: f.importeApi, ajusteComprobante: f.comprobante,
           // Renglones con la contraparte de la fila (Descripcion_Contraparte /
-          // CUIT_Contraparte); si no viene, con el titular y el CUIT de la fila.
-          ajusteRenglon1: `${f.tipoMovimiento === 'Crédito' ? 'Benef.' : 'Orig.'}: CUIL Nro.: ${textoSeguro(f.contraparteCuit || f.cuit, 20)}`,
+          // CUIT_Contraparte); si no viene, con el titular y el CUIT de la fila. Como el
+          // proceso: "Benef:" (crédito) / "Orig.:" (débito), y CUIT para personas
+          // jurídicas (30, 33, 34) o CUIL para personas humanas.
+          ajusteRenglon1: renglon1(f.tipoMovimiento, f.contraparteCuit || f.cuit),
           ajusteRenglon2: `Nom.: ${textoSeguro(f.contraparteCuit ? f.contraparteNombre : f.titular, 50)}`,
           idMensajeGenerado: f.idMensaje,
         };

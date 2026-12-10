@@ -57,7 +57,7 @@ test('ajuste de conciliación: ejecuta solo los faltantes válidos, con el siste
   ]);
   // Sin comillas en los renglones (el body es JSON).
   assert.strictEqual(r.llamadas[0].inputs.ajusteRenglon2, 'Nom.: CLIENTE PRUEBA');
-  assert.strictEqual(r.llamadas[0].inputs.ajusteRenglon1, 'Benef.: CUIL Nro.: 20999999990');
+  assert.strictEqual(r.llamadas[0].inputs.ajusteRenglon1, 'Benef: CUIL Nro.: 20999999990');
   assert.strictEqual(r.llamadas[1].inputs.ajusteRenglon1, 'Orig.: CUIL Nro.: 20999999990');
   assert.deepStrictEqual(r.registrados.map((x) => `${x.comprobante}|${x.movcod}|${x.moneda}`), ['600|25035|USD', '603|25034|ARS']);
   const motivos = r.lineas.error.map((l) => l.split(',').pop());
@@ -116,7 +116,7 @@ test('ajuste de Loop: débito en la Caja de Ahorro y crédito en la Cuenta Corri
     ['901', '3', '25031', '11000493', '2'],
     ['902', '3', '25033', '11000565', '0'],
   ]);
-  assert.deepStrictEqual(r.llamadas.map((x) => x.inputs.ajusteRenglon1.split(':')[0]), ['Benef.', 'Orig.', 'Benef.', 'Benef.']);
+  assert.deepStrictEqual(r.llamadas.map((x) => x.inputs.ajusteRenglon1.split(':')[0]), ['Benef', 'Orig.', 'Benef', 'Benef']);
   assert.match(r.lineas.error.join('\n'), /El 25031 en ARS va en la cuenta 11000492 y la fila dice 11000493/);
   assert.match(r.lineas.error.join('\n'), /no es un movimiento faltante/);
 });
@@ -124,10 +124,12 @@ test('ajuste de Loop: débito en la Caja de Ahorro y crédito en la Cuenta Corri
 test('ajuste: los renglones van con la contraparte del archivo (Descripcion_Contraparte / CUIT_Contraparte)', async () => {
   const r = deps({ querySybase: async () => [], ajustesHechos: async () => [] });
   const enc = 'Tipo;Operación;Comprobante;Movimiento;Titular;Cuenta;CUIT;Descripcion_Contraparte;CUIT_Contraparte;Moneda;Fecha;Importe;Usuario;Estado BankService;Detalle';
-  const csv = [enc, 'Faltan movimientos en IBS;Venta de USD;99874;25001;Cocos Capital S.A.;11000524;30708424478;CLIENTE PRUEBA;20999999990;ARS;10/12/2026;20000,00;;COMPLETED;x'].join('\n');
+  const csv = [enc, 'Faltan movimientos en IBS;Venta de USD;99874;25001;Cocos Capital S.A.;11000524;30708424478;CLIENTE PRUEBA;20999999990;ARS;10/12/2026;20000,00;;COMPLETED;x',
+    'Faltan movimientos en IBS;Venta de USD;99874;25005;CLIENTE PRUEBA;5001;20999999990;COCOS CAPITAL S.A;30708424478;USD;10/12/2026;10,00;;COMPLETED;x'].join('\n');
   const c = await ajuste.ejecutar(corrida(csv), r.d);
-  assert.strictEqual(c.filasOk, 1);
+  assert.strictEqual(c.filasOk, 2);
+  assert.deepStrictEqual([r.llamadas[1].inputs.ajusteRenglon1, r.llamadas[1].inputs.ajusteRenglon2], ['Benef: CUIT Nro.: 30708424478', 'Nom.: COCOS CAPITAL S.A']);
   assert.deepStrictEqual([r.llamadas[0].inputs.ajusteSistema, r.llamadas[0].inputs.ajusteTransaccion], ['3', '25001']);
-  assert.deepStrictEqual([r.llamadas[0].inputs.ajusteRenglon1, r.llamadas[0].inputs.ajusteRenglon2], ['Benef.: CUIL Nro.: 20999999990', 'Nom.: CLIENTE PRUEBA']);
+  assert.deepStrictEqual([r.llamadas[0].inputs.ajusteRenglon1, r.llamadas[0].inputs.ajusteRenglon2], ['Benef: CUIL Nro.: 20999999990', 'Nom.: CLIENTE PRUEBA']);
   assert.deepStrictEqual([r.registrados[0].contraparteNombre, r.registrados[0].contraparteCuit], ['CLIENTE PRUEBA', '20999999990']);
 });
