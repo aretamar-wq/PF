@@ -38,6 +38,13 @@ const AMARILLAS = [TIPOS.PENDIENTE, TIPOS.PENDIENTE_CON_SALDO, TIPOS.PENDIENTE_S
 
 const pesos = (c) => (c / 100).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const dinero = (moneda, c) => `${moneda === 'USD' ? 'US$' : '$'} ${pesos(c)}`;
+// Día anterior de una fecha aaaa-mm-dd.
+const diaAntes = (iso) => {
+  const d = new Date(`${String(iso).slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(d.getTime())) return '';
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+};
 const dmy = (iso) => String(iso || '').slice(0, 10).split('-').reverse().join('/');
 
 function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
@@ -288,10 +295,20 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
   // se concilia en esta sección (COMPLETED sin 25001-25012) y cuyo side coincide con las
   // monedas de los movimientos; así un número de ticket que coincide con el comprobante
   // de otra orden no se cruza con la equivocada.
-  const elegirOrden = (comprobante, side) => {
-    const cands = [];
+  //
+  // Ventana de fechas (solo 25034/25035): la orden de BankService tiene que ser del día
+  // del movimiento, de días posteriores o de un día antes (fecha de la orden >= fecha
+  // del movimiento - 1 día). Una orden más vieja con el mismo número no se cruza.
+  const elegirOrden = (comprobante, side, fechaMov) => {
+    let cands = [];
     if (ops.has(comprobante)) cands.push({ o: ops.get(comprobante), por: 'comprobante' });
     if (opsTicket.has(comprobante) && !cands.some((c) => c.o.id === opsTicket.get(comprobante).id)) cands.push({ o: opsTicket.get(comprobante), por: 'ticket' });
+    if (fechaMov) {
+      const desde = diaAntes(fechaMov);
+      const enVentana = cands.filter((c) => !c.o.fecha || c.o.fecha >= desde);
+      if (cands.length > 0 && enVentana.length === 0) return { o: null, por: '', fueraDeVentana: cands[0].o };
+      cands = enVentana;
+    }
     if (cands.length === 0) return { o: null, por: '' };
     const puntos = (c) => (claseDe.get(c.o.id) === 'extra' ? 2 : 0) + (side && c.o.side === side ? 1 : 0);
     return cands.reduce((mejor, c) => (puntos(c) > puntos(mejor) ? c : mejor));
@@ -305,9 +322,11 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
   const extraPorComp = new Map();
   for (const m of [...movsExtra, ...pendientes.filter((p) => codExtra.has(p.movcod))]) {
     if (!extraPorComp.has(m.comprobante)) extraPorComp.set(m.comprobante, []);
-    extraPorComp.get(m.comprobante).push({ movcod: m.movcod, moneda: monedaDe(m.moncod) });
+    extraPorComp.get(m.comprobante).push({ movcod: m.movcod, moneda: monedaDe(m.moncod), fecha: m.fecha || m.fechaOrigen || '' });
   }
-  const ordenDeComp = new Map([...extraPorComp].map(([c, lista]) => [c, elegirOrden(c, sideDeMovs(lista))]));
+  // La fecha que cuenta para la ventana es la del primer movimiento del comprobante.
+  const primeraFecha = (lista) => lista.map((x) => x.fecha).filter(Boolean).sort()[0] || '';
+  const ordenDeComp = new Map([...extraPorComp].map(([c, lista]) => [c, elegirOrden(c, sideDeMovs(lista), primeraFecha(lista))]));
   // Débitos pendientes sin orden COMPLETED.
   const pendientesOut = pendientes.map((p) => {
     const esExtra = codExtra.has(p.movcod);
@@ -447,7 +466,11 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
   }
   for (const [comprobante, lista] of extrasSinOrden) {
     const x0 = lista[0];
-    exc(TIPOS.EXTRA_SIN_OPERACION, { comprobante, lado: x0.lado, cuenta: x0.cuecod, moneda: x0.moneda, fecha: x0.fecha, importe: x0.importe, usuario: x0.usuario, detalle: `El comprobante no figura en BankService FX ni como receiptNumber ni como ticketNumber. IBS tiene ${desc(lista)}.` });
+    const fuera = (ordenDeComp.get(comprobante) || {}).fueraDeVentana;
+    const motivo = fuera
+      ? `El número coincide con la orden ${fuera.id} de BankService del ${dmy(fuera.fecha)}, que es anterior al día antes del movimiento (se buscan órdenes del día del movimiento, posteriores o de un día antes): no se cruza.`
+      : 'El comprobante no figura en BankService FX ni como receiptNumber ni como ticketNumber.';
+    exc(TIPOS.EXTRA_SIN_OPERACION, { comprobante, lado: x0.lado, cuenta: x0.cuecod, moneda: x0.moneda, fecha: x0.fecha, importe: x0.importe, usuario: x0.usuario, detalle: `${motivo} IBS tiene ${desc(lista)}.` });
     for (const x of lista) x.clase = 'diferencia';
   }
 

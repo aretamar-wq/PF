@@ -204,6 +204,51 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
     }
   }
 
+  // 25034/25035 de las órdenes que se concilian contra esa sección (fundedBy BANK, o sin
+  // fundedBy y sin 25001-25012): el movimiento puede ser de días anteriores a la orden o
+  // del día siguiente (la orden se cruza con movimientos de su día, de días anteriores o
+  // de un día después; ver la ventana en conciliar.js). Se buscan por comprobante y por
+  // ticket, desde 10 días antes de la orden hasta el día siguiente, aunque se concilie hoy.
+  if (config.movsExtra) {
+    const codExtraSet = new Set([config.movsExtra.debito.cod, config.movsExtra.credito.cod]);
+    const conMain = new Set(mov.movimientos.filter((m) => !codExtraSet.has(m.movcod)).map((m) => m.comprobante));
+    const conExtra = new Set(mov.movimientos.filter((m) => codExtraSet.has(m.movcod)).map((m) => `${m.comprobante}|${m.movcod}`));
+    const nrosDe = (o) => [o.comprobante, ...(/^\d{1,15}$/.test(o.ticket || '') ? [o.ticket] : [])].filter((n) => /^\d{1,15}$/.test(n));
+    const buscarExtra = ordenes.filter((o) => {
+      if (o.status !== 'COMPLETED' || !(o.fecha >= desde && o.fecha < hasta)) return false;
+      const fondeo = String(o.fundedBy || '').toUpperCase();
+      const vaAExtra = fondeo === 'BANK' || (fondeo !== 'TENANT' && !conMain.has(o.comprobante));
+      if (!vaAExtra) return false;
+      const nros = nrosDe(o);
+      const tiene = (cod) => nros.some((n) => conExtra.has(`${n}|${cod}`));
+      return nros.length > 0 && !(tiene(config.movsExtra.debito.cod) && tiene(config.movsExtra.credito.cod));
+    });
+    if (buscarExtra.length > 0) {
+      const ya = new Set(mov.movimientos.map((m) => `${m.comprobante}|${m.movcod}|${m.fecha}|${m.importe}|${m.cuecod}`));
+      let encontrados = 0;
+      try {
+        for (let i = 0; i < buscarExtra.length; i += 200) {
+          const lote = buscarExtra.slice(i, i + 200);
+          const fechas = lote.map((o) => o.fecha).sort();
+          const ventanaDesde = sumarDias(fechas[0], -10);
+          const ventanaHasta = [sumarDias(fechas[fechas.length - 1], 2), manana].sort()[0];
+          const filasIbs = await querySybase(consultaPosteriores(ventanaDesde, ventanaHasta, [...new Set(lote.flatMap(nrosDe))]));
+          for (const m of ibs.normalizarMovimientos(filasIbs, config).movimientos) {
+            if (!codExtraSet.has(m.movcod)) continue;
+            const clave = `${m.comprobante}|${m.movcod}|${m.fecha}|${m.importe}|${m.cuecod}`;
+            if (ya.has(clave)) continue;
+            ya.add(clave);
+            mov.movimientos.push({ ...m, posterior: true });
+            encontrados++;
+          }
+        }
+        avisos.push(`IBS: se buscaron 25034/25035 de otros días (hasta 10 días antes y un día después) para ${buscarExtra.length} orden(es); se encontraron ${encontrados}.`);
+      } catch (err) {
+        avisos.push(`No se pudieron buscar los 25034/25035 de otros días: ${err.message}`);
+      }
+    }
+  }
+
   const r = conciliar({ movimientos: mov.movimientos, pendientes: pend.pendientes, ordenes, config });
   await completarCuentas(querySybase, r.excepciones, avisos);
   // En pantalla y en el PDF primero la compra del banco (SELL del cliente) y después la venta.
