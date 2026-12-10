@@ -299,7 +299,7 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
   // Ventana de fechas (solo 25034/25035): la orden de BankService tiene que ser del día
   // del movimiento, de días posteriores o de un día antes (fecha de la orden >= fecha
   // del movimiento - 1 día). Una orden más vieja con el mismo número no se cruza.
-  const elegirOrden = (comprobante, side, fechaMov) => {
+  const elegirOrden = (comprobante, side, fechaMov, lista = []) => {
     let cands = [];
     if (ops.has(comprobante)) cands.push({ o: ops.get(comprobante), por: 'comprobante' });
     if (opsTicket.has(comprobante) && !cands.some((c) => c.o.id === opsTicket.get(comprobante).id)) cands.push({ o: opsTicket.get(comprobante), por: 'ticket' });
@@ -310,7 +310,10 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
       cands = enVentana;
     }
     if (cands.length === 0) return { o: null, por: '' };
-    const puntos = (c) => (claseDe.get(c.o.id) === 'extra' ? 2 : 0) + (side && c.o.side === side ? 1 : 0);
+    // Se prefiere la orden con el mismo importe que algún movimiento (en su moneda), después
+    // la que se concilia en esta sección y después la del side que indican las monedas.
+    const mismoImporte = (o) => lista.some((x) => x.importe != null && x.importe === (x.moneda === 'USD' ? o.usd : o.ars));
+    const puntos = (c) => (mismoImporte(c.o) ? 4 : 0) + (claseDe.get(c.o.id) === 'extra' ? 2 : 0) + (side && c.o.side === side ? 1 : 0);
     return cands.reduce((mejor, c) => (puntos(c) > puntos(mejor) ? c : mejor));
   };
   // Sección 25034/25035 de un movimiento: siempre la que indican su moneda y su tipo
@@ -322,11 +325,11 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config }) {
   const extraPorComp = new Map();
   for (const m of [...movsExtra, ...pendientes.filter((p) => codExtra.has(p.movcod))]) {
     if (!extraPorComp.has(m.comprobante)) extraPorComp.set(m.comprobante, []);
-    extraPorComp.get(m.comprobante).push({ movcod: m.movcod, moneda: monedaDe(m.moncod), fecha: m.fecha || m.fechaOrigen || '' });
+    extraPorComp.get(m.comprobante).push({ movcod: m.movcod, moneda: monedaDe(m.moncod), fecha: m.fecha || m.fechaOrigen || '', importe: m.importe });
   }
   // La fecha que cuenta para la ventana es la del primer movimiento del comprobante.
   const primeraFecha = (lista) => lista.map((x) => x.fecha).filter(Boolean).sort()[0] || '';
-  const ordenDeComp = new Map([...extraPorComp].map(([c, lista]) => [c, elegirOrden(c, sideDeMovs(lista), primeraFecha(lista))]));
+  const ordenDeComp = new Map([...extraPorComp].map(([c, lista]) => [c, elegirOrden(c, sideDeMovs(lista), primeraFecha(lista), lista)]));
   // Débitos pendientes sin orden COMPLETED.
   const pendientesOut = pendientes.map((p) => {
     const esExtra = codExtra.has(p.movcod);
