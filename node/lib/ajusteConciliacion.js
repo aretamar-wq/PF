@@ -96,6 +96,9 @@ function leerArchivo(texto) {
     return {
       fila: i + 1, celdas: f, tipo: g('Tipo'), comprobante: g('Comprobante').replace(/^0+(?=\d)/, ''), movcod: g('Movimiento'),
       titular: g('Titular'), cuenta: g('Cuenta'), cuit: g('CUIT'), moneda: g('Moneda').toUpperCase(), fecha: g('Fecha'), importe: g('Importe'),
+      // Contraparte (columnas opcionales del archivo de excepciones de FX).
+      contraparteNombre: col('Descripcion_Contraparte') >= 0 ? g('Descripcion_Contraparte') : '',
+      contraparteCuit: col('CUIT_Contraparte') >= 0 ? g('CUIT_Contraparte') : '',
     };
   });
   return { filas, error: '' };
@@ -292,8 +295,10 @@ async function ejecutar(c, d) {
         const inputs = {
           ajusteSistema: f.sistcod, ajusteMoneda: f.monedaCod, ajusteCuenta: f.cuenta, ajusteTransaccion: f.trancod,
           ajusteFecha: f.fechaIso, ajusteImporte: f.importeApi, ajusteComprobante: f.comprobante,
-          ajusteRenglon1: `${f.tipoMovimiento === 'Crédito' ? 'Benef.' : 'Orig.'}: CUIL Nro.: ${textoSeguro(f.cuit, 20)}`,
-          ajusteRenglon2: `Nom.: ${textoSeguro(f.titular, 50)}`,
+          // Renglones con la contraparte de la fila (Descripcion_Contraparte /
+          // CUIT_Contraparte); si no viene, con el titular y el CUIT de la fila.
+          ajusteRenglon1: `${f.tipoMovimiento === 'Crédito' ? 'Benef.' : 'Orig.'}: CUIL Nro.: ${textoSeguro(f.contraparteCuit || f.cuit, 20)}`,
+          ajusteRenglon2: `Nom.: ${textoSeguro(f.contraparteCuit ? f.contraparteNombre : f.titular, 50)}`,
           idMensajeGenerado: f.idMensaje,
         };
         try {
@@ -310,6 +315,7 @@ async function ejecutar(c, d) {
             await d.registrarAjuste({
               comprobante: f.comprobante, movcod: f.movcod, moneda: f.moneda, cuenta: f.cuenta, importe: f.importeApi, fecha: f.fechaIso,
               sistcod: f.sistcod, trancod: f.trancod, tipoExcepcion: f.tipo, titular: f.titular, cuit: f.cuit, idMensaje: f.idMensaje,
+              contraparteNombre: f.contraparteNombre, contraparteCuit: f.contraparteCuit,
             });
           } catch (err) {
             c.avisos.push(`El ajuste del comprobante ${f.comprobante} (${f.movcod}) se hizo pero no se pudo registrar: ${err.message}`);

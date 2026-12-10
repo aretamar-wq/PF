@@ -480,15 +480,15 @@
     };
     $('fxExc').querySelector('tbody').innerHTML = filas.slice(0, 5000).map((e) => `<tr>${marca(e)}
       <td><span class="tcc-pill" style="background:${colorTipo(e.tipo)}">${esc(e.tipo)}</span></td><td>${esc(NOMBRE_LADO[e.lado] || e.lado || '—')}</td>
-      <td class="num">${esc(e.comprobante)}</td><td class="num">${esc(e.movcod || '—')}</td><td>${esc(e.titular || '—')}</td><td class="num">${esc(e.cuenta || '—')}</td><td class="mono">${esc(e.cuit || '—')}</td><td>${esc(e.moneda)}</td>
+      <td class="num">${esc(e.comprobante)}</td><td class="num">${esc(e.movcod || '—')}</td><td>${esc(e.titular || '—')}</td><td class="num">${esc(e.cuenta || '—')}</td><td class="mono">${esc(e.cuit || '—')}</td><td>${esc(e.contraparteNombre || '—')}</td><td class="mono">${esc(e.contraparteCuit || '—')}</td><td>${esc(e.moneda)}</td>
       <td>${esc(dmy(e.fecha))}</td><td class="num">${e.importe == null ? '—' : esc(dinero(e.moneda, e.importe))}</td>
       <td>${esc(e.usuario || '—')}</td><td>${esc(e.estadoBs || '—')}</td><td class="detalle">${esc(e.detalle)}</td></tr>`).join('');
   }
 
   function lineaExc(e) {
-    return [e.tipo, NOMBRE_LADO[e.lado] || e.lado, e.comprobante, e.movcod, e.titular, e.cuenta, e.cuit, e.moneda, dmy(e.fecha), e.importe == null ? '' : (e.importe / 100).toFixed(2).replace('.', ','), e.usuario, e.estadoBs, e.detalle];
+    return [e.tipo, NOMBRE_LADO[e.lado] || e.lado, e.comprobante, e.movcod, e.titular, e.cuenta, e.cuit, e.contraparteNombre || '', e.contraparteCuit || '', e.moneda, dmy(e.fecha), e.importe == null ? '' : (e.importe / 100).toFixed(2).replace('.', ','), e.usuario, e.estadoBs, e.detalle];
   }
-  const ENCABEZADO_EXC = ['Tipo', 'Operación', 'Comprobante', 'Movimiento', 'Titular', 'Cuenta', 'CUIT', 'Moneda', 'Fecha', 'Importe', 'Usuario', 'Estado BankService', 'Detalle'];
+  const ENCABEZADO_EXC = ['Tipo', 'Operación', 'Comprobante', 'Movimiento', 'Titular', 'Cuenta', 'CUIT', 'Descripcion_Contraparte', 'CUIT_Contraparte', 'Moneda', 'Fecha', 'Importe', 'Usuario', 'Estado BankService', 'Detalle'];
 
   // Botón "Descargar para ajuste (N)": las excepciones marcadas del día, en el formato
   // del archivo de excepciones (lo levanta el flow de ajuste tal cual).
@@ -639,7 +639,7 @@
   // las filas (pintarExcepciones): así no se desalinea si el index.html quedó viejo.
   const COLUMNAS_EXC = [
     ['tipo', 'Tipo'], ['lado', 'Operación'], ['comprobante', 'Comprobante', 'num'], ['movcod', 'Movimiento', 'num'], ['titular', 'Titular'],
-    ['cuenta', 'Cuenta', 'num'], ['cuit', 'CUIT'], ['moneda', 'Moneda'], ['fecha', 'Fecha'], ['importe', 'Importe', 'num'],
+    ['cuenta', 'Cuenta', 'num'], ['cuit', 'CUIT'], ['contraparteNombre', 'Descripción Contraparte'], ['contraparteCuit', 'CUIT Contraparte'], ['moneda', 'Moneda'], ['fecha', 'Fecha'], ['importe', 'Importe', 'num'],
     ['usuario', 'Usuario'], ['estadoBs', 'Estado BankService'], ['detalle', 'Detalle'],
   ];
   pintarEncabezadoExc(false, []);

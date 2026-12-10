@@ -135,7 +135,21 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config, feriad
   };
 
   const excepciones = [];
-  const exc = (tipo, datos) => excepciones.push({ tipo, comprobante: '', lado: '', titular: '', movcod: '', cuit: '', cuenta: '', moneda: '', fecha: '', importe: null, usuario: '', estadoBs: '', detalle: '', ...datos });
+  // Contraparte del movimiento (config: "contraparte" de cada mov): el cliente de la orden
+  // del comprobante o Cocos. Vacía para los movimientos que no la tienen definida.
+  const contraparteDe = (movcod, comprobante) => {
+    const t = defMov.has(movcod) ? defMov.get(movcod).contraparte : '';
+    if (t === 'cliente') {
+      const o = ops.get(String(comprobante || ''));
+      return o ? { contraparteNombre: o.nombre || '', contraparteCuit: o.cuit || '' } : { contraparteNombre: '', contraparteCuit: '' };
+    }
+    const c = t ? (config.contrapartes || {})[t] : null;
+    return c ? { contraparteNombre: c.nombre, contraparteCuit: c.cuit } : { contraparteNombre: '', contraparteCuit: '' };
+  };
+  const exc = (tipo, datos) => {
+    const e = { tipo, comprobante: '', lado: '', titular: '', movcod: '', cuit: '', cuenta: '', moneda: '', fecha: '', importe: null, usuario: '', estadoBs: '', detalle: '', ...datos };
+    excepciones.push({ ...e, ...contraparteDe(e.movcod, e.comprobante) });
+  };
 
   const clasificadas = ordenes.map((o) => {
     const lado = ladoDe.get(o.side);

@@ -35,12 +35,12 @@ module.exports = {
       clave: 'compra',
       titulo: 'IBS - FX Venta de USD (25001 - 25006)',
       movs: [
-        { cod: '25001', moneda: 'ARS', titular: 'cocos', nombre: 'Cuenta Corriente 11000524 · pesos', cuentaFija: '11000524' },
-        { cod: '25002', moneda: 'ARS', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · pesos' },
-        { cod: '25003', moneda: 'ARS', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · pesos' },
-        { cod: '25004', moneda: 'USD', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · USD' },
-        { cod: '25005', moneda: 'USD', titular: 'cliente', nombre: 'Caja de Ahorro del cliente · USD' },
-        { cod: '25006', moneda: 'USD', titular: 'cocos', nombre: 'Cuenta Corriente 11000525 · USD', cuentaFija: '11000525' },
+        { cod: '25001', moneda: 'ARS', titular: 'cocos', contraparte: 'cliente', nombre: 'Cuenta Corriente 11000524 · pesos', cuentaFija: '11000524' },
+        { cod: '25002', moneda: 'ARS', titular: 'cliente', contraparte: 'cocos', nombre: 'Caja de Ahorro del cliente · pesos' },
+        { cod: '25003', moneda: 'ARS', titular: 'cliente', contraparte: 'cliente', nombre: 'Caja de Ahorro del cliente · pesos' },
+        { cod: '25004', moneda: 'USD', titular: 'cliente', contraparte: 'cliente', nombre: 'Caja de Ahorro del cliente · USD' },
+        { cod: '25005', moneda: 'USD', titular: 'cliente', contraparte: 'cocos', nombre: 'Caja de Ahorro del cliente · USD' },
+        { cod: '25006', moneda: 'USD', titular: 'cocos', contraparte: 'cliente', nombre: 'Cuenta Corriente 11000525 · USD', cuentaFija: '11000525' },
       ],
     },
     {
@@ -67,6 +67,11 @@ module.exports = {
   titulares: { cliente: 'Cliente', cocos: 'Cocos Capital S.A.' },
   // CUIT de los titulares fijos (el del cliente viene en cada orden de BankService).
   cuitTitulares: { cocos: '30708424478' },
+  // Contraparte de cada movimiento (campo "contraparte" de los movs, según los
+  // movimientos que genera el proceso: 25001 a 25006): el cliente de la orden o Cocos.
+  // Se informa en las excepciones (Descripcion_Contraparte / CUIT_Contraparte) y el
+  // ajuste la usa en los renglones.
+  contrapartes: { cocos: { nombre: 'COCOS CAPITAL S.A', cuit: '30708424478' } },
   monedas: { ARS: '0', USD: '2' },
   // Usuarios de proceso (cualquier otro = carga manual): 123123123 los del mismo día;
   // 36077255 y 55555555 los del cierre.

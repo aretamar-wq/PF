@@ -452,3 +452,13 @@ test('25034/25035: la ventana es de un día hábil hacia atrás (sin fines de se
   });
   assert.strictEqual(r2.ordenes.find((x) => x.comprobante === '86').extraEstado, 'ok');
 });
+
+test('excepciones FX: contraparte de 25001 a 25006 (cliente o Cocos)', () => {
+  const r = conciliar({ movimientos: [...movsDe('10', 'BUY', 1600000, 1000), ...movsDe('20', 'BUY', 1600000, 1000, { menos: ['25001', '25002', '25005', '25006'] })], pendientes: [],
+    ordenes: [o('10'), o('20', { nombre: 'CLIENTE PRUEBA', cuit: '20999999990' })], config });
+  const cp = Object.fromEntries(r.excepciones.filter((e) => e.comprobante === '20').map((e) => [e.movcod, [e.contraparteNombre, e.contraparteCuit]]));
+  assert.deepStrictEqual(cp, {
+    25001: ['CLIENTE PRUEBA', '20999999990'], 25002: ['COCOS CAPITAL S.A', '30708424478'],
+    25005: ['COCOS CAPITAL S.A', '30708424478'], 25006: ['CLIENTE PRUEBA', '20999999990'],
+  });
+});
