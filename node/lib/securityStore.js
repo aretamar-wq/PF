@@ -118,6 +118,12 @@ function testRoleCanManageProfiles(role) {
   return role === 'admin';
 }
 
+// Flows de ajuste (sección "Ajustes": "grupo": "ajustes" en el JSON del flow, por
+// ejemplo "Ajuste de conciliación FX - File"): solo admin los ve y los ejecuta.
+function testRoleCanRunAjustes(role) {
+  return role === 'admin';
+}
+
 function testRoleCanRunFlow(role) {
   // 'lectura' es solo consulta: puede ver flows/perfiles/logs pero no ejecutar
   // nada. admin/operador pueden correr cualquier flow.
@@ -303,6 +309,7 @@ module.exports = {
   testRoleCanManageUsers,
   testRoleCanManageParametria,
   testRoleCanRunFlow,
+  testRoleCanRunAjustes,
   testRoleCanManageProfiles,
   testRoleSoloConciliaciones,
   testRoleCanAccessApi,

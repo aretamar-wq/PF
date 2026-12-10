@@ -35,3 +35,8 @@ test('perfiles de conexión y Probar token: solo admin', () => {
   assert.ok(sec.testRoleCanManageProfiles('admin'));
   for (const r of ['operador', 'lectura', 'conciliador']) assert.ok(!sec.testRoleCanManageProfiles(r), r);
 });
+
+test('ajustes: solo admin', () => {
+  const securityStore = require('../lib/securityStore');
+  assert.deepStrictEqual(['admin', 'operador', 'lectura', 'conciliador'].map((r) => securityStore.testRoleCanRunAjustes(r)), [true, false, false, false]);
+});
