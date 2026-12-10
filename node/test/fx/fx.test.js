@@ -414,3 +414,15 @@ test('25034/25035: la orden se busca el día del movimiento, días posteriores o
   const sinOp = r.excepciones.find((e) => e.comprobante === '72' && e.tipo === TIPOS.EXTRA_SIN_OPERACION);
   assert.match(sinOp.detalle, /orden fxo_72 de BankService del 02\/11\/2026, que es anterior al día antes del movimiento/);
 });
+
+test('25034/25035: con el número en dos órdenes (receipt y ticket) se elige la del mismo importe', () => {
+  const r = conciliar({
+    movimientos: [...movsDe('10', 'BUY', 1600000, 1000), extra('80', '25034', '0', 800000), extra('80', '25035', '2', 500)],
+    pendientes: [],
+    // La 80 por receiptNumber es de otro importe; la 81 tiene ticket 80 y el importe de los movimientos.
+    ordenes: [o('10'), o('80', { fundedBy: 'BANK' }), o('81', { fundedBy: 'BANK', ticket: '80', ars: 800000, usd: 500 })],
+    config,
+  });
+  assert.deepStrictEqual(r.extras.map((x) => [x.ordenId, x.encontradoPor]), [['fxo_81', 'ticket'], ['fxo_81', 'ticket']]);
+  assert.strictEqual(r.ordenes.find((x) => x.id === 'fxo_81').extraEstado, 'ok');
+});
