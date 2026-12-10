@@ -1,0 +1,33 @@
+{
+  "name": "Ajuste de conciliación FX - File",
+  "description": "Subí el archivo de excepciones de la Conciliación FX tal cual se exporta (excepciones-fx-....csv). Se ejecutan los débitos y créditos que faltan (tipos 'Falta el débito 25034 o el crédito 25035', 'COMPLETED sin registro en IBS' y 'Faltan movimientos en IBS') en la cuenta, moneda, importe, fecha de operación y comprobante de cada fila. No se ejecuta si los sistemas no están abiertos, si el movimiento ya está en IBS o en débitos pendientes, o si el ajuste ya se hizo. El resto de las filas va al archivo de error con el motivo.",
+  "logAlias": "Ajuste-FX",
+  "grupo": "ajustes",
+  "inputMode": "csv",
+  "inputs": [
+    { "variableName": "tipo", "label": "Tipo" },
+    { "variableName": "operacion", "label": "Operación" },
+    { "variableName": "comprobante", "label": "Comprobante" },
+    { "variableName": "movimiento", "label": "Movimiento" },
+    { "variableName": "titular", "label": "Titular" },
+    { "variableName": "cuenta", "label": "Cuenta" },
+    { "variableName": "cuit", "label": "CUIT" },
+    { "variableName": "moneda", "label": "Moneda" },
+    { "variableName": "fecha", "label": "Fecha" },
+    { "variableName": "importe", "label": "Importe" },
+    { "variableName": "usuario", "label": "Usuario" },
+    { "variableName": "estadoBankService", "label": "Estado BankService" },
+    { "variableName": "detalle", "label": "Detalle" }
+  ],
+  "steps": [
+    {
+      "name": "1. Débito/Crédito en cuenta",
+      "method": "POST",
+      "pathTemplate": "/api/CuentaDebitoCredito/EjecutarCuentaDebitoCredito",
+      "headers": { "Accept": "application/json" },
+      "bodyTemplate": "{\n  \"codigoSucursal\": \"1\",\n  \"codigoSistema\": \"{{ajusteSistema}}\",\n  \"codigoSubSistema\": \"0\",\n  \"codigoMoneda\": \"{{ajusteMoneda}}\",\n  \"codigoCuenta\": \"{{ajusteCuenta}}\",\n  \"NumeroOperacion\": \"1\",\n  \"Concepto\": \"17\",\n  \"SubConcepto\": \"3\",\n  \"Sistema\": \"{{ajusteSistema}}\",\n  \"Transaccion\": \"{{ajusteTransaccion}}\",\n  \"FechaMovimiento\": \"{{ajusteFecha}}\",\n  \"FechayHoraMensaje\": \"{{ajusteFecha}} {{nowTime}}\",\n  \"FechaNegocio\": \"{{ajusteFecha}}\",\n  \"Importe\": \"{{ajusteImporte}}\",\n  \"NumeroComprobante\": \"{{ajusteComprobante}}\",\n  \"CodigoContrasiento\": \" \",\n  \"Libre\": \" \",\n  \"Renglon1\": \"{{ajusteRenglon1}}\",\n  \"Renglon2\": \"{{ajusteRenglon2}}\",\n  \"Renglon3\": \"Ref.: VAR\",\n  \"IdMensaje\": \"{{idMensajeGenerado}}\",\n  \"forzada\": \"0\"\n}",
+      "extractVariables": {},
+      "expectedStatusCode": 200
+    }
+  ]
+}
