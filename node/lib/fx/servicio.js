@@ -207,7 +207,10 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
   // 25034/25035 de las órdenes que se concilian contra esa sección (fundedBy BANK, o sin
   // fundedBy y sin 25001-25012) que no están en el día: se buscan por comprobante y por
   // ticket el día anterior a la orden y el día siguiente (ver la ventana en
-  // conciliar.js), aunque se concilie hoy.
+  // conciliar.js), aunque se concilie hoy. En IBS el número de comprobante se repite
+  // entre días: de otro día solo se toma un movimiento si es de esa orden, o sea si su
+  // importe es el de la orden en su moneda y su fecha está a un día de la orden. Los
+  // demás (de otra operación con el mismo número) se descartan.
   if (config.movsExtra) {
     const codExtraSet = new Set([config.movsExtra.debito.cod, config.movsExtra.credito.cod]);
     const conMain = new Set(mov.movimientos.filter((m) => !codExtraSet.has(m.movcod)).map((m) => m.comprobante));
@@ -224,7 +227,16 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
     });
     if (buscarExtra.length > 0) {
       const ya = new Set(mov.movimientos.map((m) => `${m.comprobante}|${m.movcod}|${m.fecha}|${m.importe}|${m.cuecod}`));
+      const ordenesPorNro = new Map();
+      for (const o of buscarExtra) for (const n of nrosDe(o)) {
+        if (!ordenesPorNro.has(n)) ordenesPorNro.set(n, []);
+        ordenesPorNro.get(n).push(o);
+      }
+      const monedaUsd = String(config.monedas.USD);
+      const esDeLaOrden = (m) => (ordenesPorNro.get(m.comprobante) || []).some((o) =>
+        m.fecha >= sumarDias(o.fecha, -1) && m.fecha <= sumarDias(o.fecha, 1) && m.importe === (String(m.moncod) === monedaUsd ? o.usd : o.ars));
       let encontrados = 0;
+      let descartados = 0;
       try {
         for (let i = 0; i < buscarExtra.length; i += 200) {
           const lote = buscarExtra.slice(i, i + 200);
@@ -236,12 +248,17 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
             if (!codExtraSet.has(m.movcod)) continue;
             const clave = `${m.comprobante}|${m.movcod}|${m.fecha}|${m.importe}|${m.cuecod}`;
             if (ya.has(clave)) continue;
+            if (!esDeLaOrden(m)) {
+              descartados++;
+              continue;
+            }
             ya.add(clave);
             mov.movimientos.push({ ...m, posterior: true });
             encontrados++;
           }
         }
-        avisos.push(`IBS: se buscaron 25034/25035 del día anterior y del siguiente para ${buscarExtra.length} orden(es); se encontraron ${encontrados}.`);
+        avisos.push(`IBS: se buscaron 25034/25035 del día anterior y del siguiente para ${buscarExtra.length} orden(es); se tomaron ${encontrados}` +
+          `${descartados ? ` y se descartaron ${descartados} de otras operaciones con el mismo número (importe distinto al de la orden)` : ''}.`);
       } catch (err) {
         avisos.push(`No se pudieron buscar los 25034/25035 de otros días: ${err.message}`);
       }
