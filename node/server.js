@@ -2085,7 +2085,7 @@ async function handleCorridasPost(req, res, session) {
   const payload = await readJsonBody(req);
   const flows = flowStore.getFlows(flowsDir);
   const flow = flows.find((f) => f.name === payload.flowName) || null;
-  if (!flow || ![...corridaCsv.FLOWS_SERVIDOR, ajusteConciliacion.FLOW].includes(flow.name)) {
+  if (!flow || ![...corridaCsv.FLOWS_SERVIDOR, ...ajusteConciliacion.FLOWS].includes(flow.name)) {
     writeJsonResponse(res, 400, { error: `El flow '${payload.flowName}' no se procesa como corrida en el servidor.` });
     return;
   }
@@ -2123,7 +2123,7 @@ async function handleCorridasPost(req, res, session) {
   };
   corridas.set(c.id, c);
   securityStore.writeSecurityLog(logsDir, `CORRIDA ${c.id} iniciada por '${c.usuario}': flow='${flow.name}' archivo='${c.fileName}' perfil='${perfil.name}'`);
-  const motor = flow.name === ajusteConciliacion.FLOW ? ajusteConciliacion : corridaCsv;
+  const motor = ajusteConciliacion.FLOWS.includes(flow.name) ? ajusteConciliacion : corridaCsv;
   motor
     .ejecutar(c, crearDependenciasCorrida(c, perfil, parametria))
     .catch((err) => {

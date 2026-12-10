@@ -81,3 +81,39 @@ test('ajuste de conciliación: importes y fechas', () => {
   assert.deepStrictEqual(['295,74', '1.640.000,00', '2500.5', '0,00', 'x'].map(ajuste.importeApi), ['295.74', '1640000.00', '2500.50', null, null]);
   assert.deepStrictEqual([ajuste.fechaIso('04/12/2026'), ajuste.fechaIso('2026-12-04')], ['2026-12-04', null]);
 });
+
+test('ajuste de Loop: débito en la Caja de Ahorro y crédito en la Cuenta Corriente de la moneda', async () => {
+  const FLOW_LOOP = require(path.join(__dirname, '..', '..', 'Flows', 'ajuste-conciliacion-loop-files.json'));
+  const r = deps({
+    querySybase: async (sql) => {
+      r.sql.push(sql);
+      if (sql.includes('tgt_transaccion') && !sql.includes('tgl_deb_pendientes')) {
+        return [
+          { sistcod: '5', trancod: '7001', movcod: '25030', tipofunc: '0' }, { sistcod: '3', trancod: '7002', movcod: '25031', tipofunc: '1' },
+          { sistcod: '5', trancod: '7003', movcod: '25032', tipofunc: '0' }, { sistcod: '3', trancod: '7004', movcod: '25033', tipofunc: '1' },
+        ];
+      }
+      return [];
+    },
+    ajustesHechos: async () => [],
+  });
+  const loopFila = (tipo, comp, mov, cuenta, moneda, importe) => `${tipo};Loop;${comp};${mov};;${cuenta};20999999990;${moneda};04/12/2026;${importe};;APPROVED;x`;
+  const csv = [ENC,
+    loopFila('Falta el crédito 25031', '900', '25031', '11000492', 'ARS', '1000,00'),
+    loopFila('APPROVED sin registro en IBS', '901', '25030', '5005', 'USD', '10,00'),
+    loopFila('APPROVED sin registro en IBS', '901', '25031', '11000493', 'USD', '10,00'),
+    loopFila('Falta el crédito 25033 (25032-25033)', '902', '25033', '11000565', 'ARS', '50,00'),
+    loopFila('Falta el crédito 25031', '903', '25031', '11000493', 'ARS', '1,00'), // cuenta de la otra moneda
+    loopFila('Débito manual', '904', '25030', '5005', 'ARS', '1,00'), // no ajustable
+  ].join('\n');
+  const c = await ajuste.ejecutar({ id: 'l1', flow: FLOW_LOOP, usuario: 'tester', csvText: csv, estado: 'en_curso', log: [], avisos: [] }, r.d);
+  assert.strictEqual(c.estado, 'terminada');
+  assert.deepStrictEqual(r.llamadas.map((x) => [x.inputs.ajusteComprobante, x.inputs.ajusteSistema, x.inputs.ajusteTransaccion, x.inputs.ajusteCuenta, x.inputs.ajusteMoneda]), [
+    ['900', '3', '7002', '11000492', '0'],
+    ['901', '5', '7001', '5005', '2'],
+    ['901', '3', '7002', '11000493', '2'],
+    ['902', '3', '7004', '11000565', '0'],
+  ]);
+  assert.match(r.lineas.error.join('\n'), /El 25031 en ARS va en la cuenta 11000492 y la fila dice 11000493/);
+  assert.match(r.lineas.error.join('\n'), /no es un movimiento faltante/);
+});

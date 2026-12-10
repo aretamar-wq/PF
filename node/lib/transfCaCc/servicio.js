@@ -210,6 +210,8 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
     generado: ahora,
     ultimaCarga: await ultimaCarga(rootDir),
     avisos,
+    // Cuentas Corrientes de los créditos por moneda (archivo de ajuste, ver transf-ca-cc.js).
+    cuentasCredito: config.cuentasCredito || {},
     ...principal,
     // Los otros pares (25032/25033): misma forma que la conciliación principal.
     grupos: Object.fromEntries(otros.map((r) => [r.grupo.clave, r])),
