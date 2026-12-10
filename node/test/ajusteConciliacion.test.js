@@ -117,3 +117,13 @@ test('ajuste de Loop: débito en la Caja de Ahorro y crédito en la Cuenta Corri
   assert.match(r.lineas.error.join('\n'), /El 25031 en ARS va en la cuenta 11000492 y la fila dice 11000493/);
   assert.match(r.lineas.error.join('\n'), /no es un movimiento faltante/);
 });
+
+test('ajuste: los renglones van con la contraparte del archivo (Descripcion_Contraparte / CUIT_Contraparte)', async () => {
+  const r = deps({ querySybase: async (sql) => (sql.includes('tgt_transaccion') && !sql.includes('tgl_deb_pendientes') ? [{ sistcod: '3', trancod: '9001', movcod: '25001', tipofunc: '1' }] : []), ajustesHechos: async () => [] });
+  const enc = 'Tipo;Operación;Comprobante;Movimiento;Titular;Cuenta;CUIT;Descripcion_Contraparte;CUIT_Contraparte;Moneda;Fecha;Importe;Usuario;Estado BankService;Detalle';
+  const csv = [enc, 'Faltan movimientos en IBS;Venta de USD;99874;25001;Cocos Capital S.A.;11000524;30708424478;CLIENTE PRUEBA;20999999990;ARS;10/12/2026;20000,00;;COMPLETED;x'].join('\n');
+  const c = await ajuste.ejecutar(corrida(csv), r.d);
+  assert.strictEqual(c.filasOk, 1);
+  assert.deepStrictEqual([r.llamadas[0].inputs.ajusteRenglon1, r.llamadas[0].inputs.ajusteRenglon2], ['Benef.: CUIL Nro.: 20999999990', 'Nom.: CLIENTE PRUEBA']);
+  assert.deepStrictEqual([r.registrados[0].contraparteNombre, r.registrados[0].contraparteCuit], ['CLIENTE PRUEBA', '20999999990']);
+});
