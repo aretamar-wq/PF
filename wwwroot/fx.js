@@ -7,7 +7,16 @@
 (function () {
   const C = window.FxCalculo;
   const $ = (id) => document.getElementById(id);
-  const estado = { datos: null, dia: '', orden: { campo: 'tipo', asc: true }, historia: null, historiaClave: '', feriados: new Set() };
+  const estado = { datos: null, dia: '', orden: { campo: 'tipo', asc: true }, historia: null, historiaClave: '', feriados: new Set(), marcadas: new Set() };
+
+  // Ajustes (solo admin): en la tabla de excepciones se marcan los movimientos faltantes
+  // que se quieren ajustar y se descargan en el archivo que usa el flow "Ajuste de
+  // conciliación FX - File" (mismo formato que "Exportar CSV"). Solo se pueden marcar
+  // los tipos que ese flow ejecuta.
+  const AJUSTABLES = ['Falta el débito 25034 o el crédito 25035', 'COMPLETED sin registro en IBS', 'Faltan movimientos en IBS'];
+  const puedeAjustar = () => !!(typeof state !== 'undefined' && state.currentUser && state.currentUser.role === 'admin');
+  const esAjustable = (e) => AJUSTABLES.includes(e.tipo) && !!e.movcod && /^\d+$/.test(String(e.movcod));
+  const claveExc = (e) => [e.tipo, e.lado, e.comprobante, e.movcod, e.moneda, e.cuenta].join('|');
 
   // --- Formato (es-AR) ----------------------------------------------------------
   const fmtNum = (n) => Number(n || 0).toLocaleString('es-AR');
@@ -144,6 +153,7 @@
         return;
       }
       estado.datos = data;
+      estado.marcadas = new Set();
       estado.dia = fecha;
       prepararFiltros();
       pintarUltimaCarga(data.ultimaCarga);
@@ -460,14 +470,66 @@
     const { filas, total } = excepcionesVisibles();
     const { campo, asc } = estado.orden;
     $('fxExcCuenta').textContent = `${fmtNum(filas.length)} de ${fmtNum(total)} excepciones`;
-    $('fxExc').querySelector('tbody').innerHTML = filas.slice(0, 5000).map((e) => `<tr>
+    const ajustar = puedeAjustar();
+    pintarEncabezadoExc(ajustar, filas);
+    const marca = (e) => {
+      if (!ajustar) return '';
+      if (!esAjustable(e)) return '<td></td>';
+      const k = claveExc(e);
+      return `<td><input type="checkbox" class="fx-ajuste" data-clave="${esc(k)}"${estado.marcadas.has(k) ? ' checked' : ''} aria-label="Marcar para ajuste" /></td>`;
+    };
+    $('fxExc').querySelector('tbody').innerHTML = filas.slice(0, 5000).map((e) => `<tr>${marca(e)}
       <td><span class="tcc-pill" style="background:${colorTipo(e.tipo)}">${esc(e.tipo)}</span></td><td>${esc(NOMBRE_LADO[e.lado] || e.lado || '—')}</td>
       <td class="num">${esc(e.comprobante)}</td><td class="num">${esc(e.movcod || '—')}</td><td>${esc(e.titular || '—')}</td><td class="num">${esc(e.cuenta || '—')}</td><td class="mono">${esc(e.cuit || '—')}</td><td>${esc(e.moneda)}</td>
       <td>${esc(dmy(e.fecha))}</td><td class="num">${e.importe == null ? '—' : esc(dinero(e.moneda, e.importe))}</td>
       <td>${esc(e.usuario || '—')}</td><td>${esc(e.estadoBs || '—')}</td><td class="detalle">${esc(e.detalle)}</td></tr>`).join('');
-    document.querySelectorAll('#fxExc th.ordenable').forEach((th) => {
-      th.textContent = th.textContent.replace(/ [▲▼]$/, '') + (th.dataset.orden === campo ? (asc ? ' ▲' : ' ▼') : '');
-    });
+  }
+
+  function lineaExc(e) {
+    return [e.tipo, NOMBRE_LADO[e.lado] || e.lado, e.comprobante, e.movcod, e.titular, e.cuenta, e.cuit, e.moneda, dmy(e.fecha), e.importe == null ? '' : (e.importe / 100).toFixed(2).replace('.', ','), e.usuario, e.estadoBs, e.detalle];
+  }
+  const ENCABEZADO_EXC = ['Tipo', 'Operación', 'Comprobante', 'Movimiento', 'Titular', 'Cuenta', 'CUIT', 'Moneda', 'Fecha', 'Importe', 'Usuario', 'Estado BankService', 'Detalle'];
+
+  // Botón "Descargar para ajuste (N)": las excepciones marcadas del día, en el formato
+  // del archivo de excepciones (lo levanta el flow de ajuste tal cual).
+  function actualizarBotonAjuste() {
+    const btn = $('fxAjusteBtn');
+    btn.style.display = puedeAjustar() && estado.datos ? '' : 'none';
+    const n = marcadasDelDia().length;
+    btn.disabled = n === 0;
+    btn.textContent = n ? `Descargar para ajuste (${n})` : 'Descargar para ajuste';
+  }
+  function marcadasDelDia() {
+    if (!estado.datos) return [];
+    return excepcionesDelDia().filter((e) => esAjustable(e) && estado.marcadas.has(claveExc(e)));
+  }
+  function descargarAjuste() {
+    const filas = marcadasDelDia();
+    if (filas.length === 0) return;
+    const multiples = filas.filter((e) => !/^\d+$/.test(String(e.cuenta || '')));
+    if (multiples.length && !confirm(`${multiples.length} operación(es) marcada(s) no tienen una sola cuenta (por ejemplo ${multiples[0].comprobante}: "${multiples[0].cuenta || 'sin cuenta'}"). El ajuste las va a rechazar hasta que dejes una sola cuenta en el archivo. ¿Descargar igual?`)) return;
+    downloadCsvExcel(`ajuste-fx-${estado.dia}.csv`, [csvExcelLine(ENCABEZADO_EXC), ...filas.map((e) => csvExcelLine(lineaExc(e)))]);
+  }
+
+  // Encabezado de la tabla: con la columna de marcas si el usuario puede ajustar (con un
+  // tilde para marcar o desmarcar todas las ajustables visibles).
+  function pintarEncabezadoExc(ajustar, filas) {
+    const visibles = filas.filter(esAjustable);
+    const todas = visibles.length > 0 && visibles.every((e) => estado.marcadas.has(claveExc(e)));
+    const marcaTh = ajustar ? `<th><input type="checkbox" id="fxAjusteTodas"${todas ? ' checked' : ''}${visibles.length ? '' : ' disabled'} title="Marcar todas las que se pueden ajustar" aria-label="Marcar todas para ajuste" /></th>` : '';
+    const { campo, asc } = estado.orden;
+    $('fxExc').querySelector('thead').innerHTML = `<tr>${marcaTh}${COLUMNAS_EXC.map(([c, titulo, clase]) => `<th class="ordenable${clase ? ` ${clase}` : ''}" data-orden="${c}">${titulo}${c === campo ? (asc ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr>`;
+    const todasEl = $('fxAjusteTodas');
+    if (todasEl) {
+      todasEl.addEventListener('change', () => {
+        for (const e of visibles) {
+          if (todasEl.checked) estado.marcadas.add(claveExc(e));
+          else estado.marcadas.delete(claveExc(e));
+        }
+        pintarExcepciones();
+      });
+    }
+    actualizarBotonAjuste();
   }
 
   function exportarExcepciones() {
@@ -477,10 +539,8 @@
       alert('No hay excepciones para exportar con los filtros actuales.');
       return;
     }
-    const lineas = [csvExcelLine(['Tipo', 'Operación', 'Comprobante', 'Movimiento', 'Titular', 'Cuenta', 'CUIT', 'Moneda', 'Fecha', 'Importe', 'Usuario', 'Estado BankService', 'Detalle'])];
-    for (const e of filas) {
-      lineas.push(csvExcelLine([e.tipo, NOMBRE_LADO[e.lado] || e.lado, e.comprobante, e.movcod, e.titular, e.cuenta, e.cuit, e.moneda, dmy(e.fecha), e.importe == null ? '' : (e.importe / 100).toFixed(2).replace('.', ','), e.usuario, e.estadoBs, e.detalle]));
-    }
+    const lineas = [csvExcelLine(ENCABEZADO_EXC)];
+    for (const e of filas) lineas.push(csvExcelLine(lineaExc(e)));
     downloadCsvExcel(`excepciones-fx-${estado.dia}.csv`, lineas);
   }
 
@@ -582,10 +642,21 @@
     ['cuenta', 'Cuenta', 'num'], ['cuit', 'CUIT'], ['moneda', 'Moneda'], ['fecha', 'Fecha'], ['importe', 'Importe', 'num'],
     ['usuario', 'Usuario'], ['estadoBs', 'Estado BankService'], ['detalle', 'Detalle'],
   ];
-  $('fxExc').querySelector('thead').innerHTML = `<tr>${COLUMNAS_EXC.map(([campo, titulo, clase]) => `<th class="ordenable${clase ? ` ${clase}` : ''}" data-orden="${campo}">${titulo}</th>`).join('')}</tr>`;
-  document.querySelectorAll('#fxExc th.ordenable').forEach((th) => th.addEventListener('click', () => {
+  pintarEncabezadoExc(false, []);
+  // Orden por columna (delegado: el encabezado se vuelve a armar en cada pintado).
+  $('fxExc').querySelector('thead').addEventListener('click', (ev) => {
+    const th = ev.target.closest('th.ordenable');
+    if (!th) return;
     const campo = th.dataset.orden;
     estado.orden = { campo, asc: estado.orden.campo === campo ? !estado.orden.asc : true };
     pintarExcepciones();
-  }));
+  });
+  $('fxExc').querySelector('tbody').addEventListener('change', (ev) => {
+    const cb = ev.target.closest('input.fx-ajuste');
+    if (!cb) return;
+    if (cb.checked) estado.marcadas.add(cb.dataset.clave);
+    else estado.marcadas.delete(cb.dataset.clave);
+    pintarEncabezadoExc(puedeAjustar(), excepcionesVisibles().filas);
+  });
+  $('fxAjusteBtn').addEventListener('click', descargarAjuste);
 })();
