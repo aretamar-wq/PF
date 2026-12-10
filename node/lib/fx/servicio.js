@@ -205,10 +205,9 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
   }
 
   // 25034/25035 de las órdenes que se concilian contra esa sección (fundedBy BANK, o sin
-  // fundedBy y sin 25001-25012): el movimiento puede ser de días anteriores a la orden o
-  // del día siguiente (la orden se cruza con movimientos de su día, de días anteriores o
-  // de un día después; ver la ventana en conciliar.js). Se buscan por comprobante y por
-  // ticket, desde 10 días antes de la orden hasta el día siguiente, aunque se concilie hoy.
+  // fundedBy y sin 25001-25012) que no están en el día: se buscan por comprobante y por
+  // ticket el día anterior a la orden y el día siguiente (ver la ventana en
+  // conciliar.js), aunque se concilie hoy.
   if (config.movsExtra) {
     const codExtraSet = new Set([config.movsExtra.debito.cod, config.movsExtra.credito.cod]);
     const conMain = new Set(mov.movimientos.filter((m) => !codExtraSet.has(m.movcod)).map((m) => m.comprobante));
@@ -230,7 +229,7 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
         for (let i = 0; i < buscarExtra.length; i += 200) {
           const lote = buscarExtra.slice(i, i + 200);
           const fechas = lote.map((o) => o.fecha).sort();
-          const ventanaDesde = sumarDias(fechas[0], -10);
+          const ventanaDesde = sumarDias(fechas[0], -1);
           const ventanaHasta = [sumarDias(fechas[fechas.length - 1], 2), manana].sort()[0];
           const filasIbs = await querySybase(consultaPosteriores(ventanaDesde, ventanaHasta, [...new Set(lote.flatMap(nrosDe))]));
           for (const m of ibs.normalizarMovimientos(filasIbs, config).movimientos) {
@@ -242,7 +241,7 @@ async function obtenerDatos({ rootDir, querySybase, desde, hasta, ahora, feriado
             encontrados++;
           }
         }
-        avisos.push(`IBS: se buscaron 25034/25035 de otros días (hasta 10 días antes y un día después) para ${buscarExtra.length} orden(es); se encontraron ${encontrados}.`);
+        avisos.push(`IBS: se buscaron 25034/25035 del día anterior y del siguiente para ${buscarExtra.length} orden(es); se encontraron ${encontrados}.`);
       } catch (err) {
         avisos.push(`No se pudieron buscar los 25034/25035 de otros días: ${err.message}`);
       }
