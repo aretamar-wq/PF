@@ -33,6 +33,7 @@ const pfDebitosPendientes = require('./lib/pfDebitosPendientes');
 const corridaCsv = require('./lib/corridaCsv');
 const ajusteConciliacion = require('./lib/ajusteConciliacion');
 const ajustesConciliacionStore = require('./lib/ajustesConciliacionStore');
+const mariadb = require('./lib/mariadbClient');
 const crypto = require('crypto');
 const transfCaCc = require('./lib/transfCaCc/servicio');
 const { generarReporte: generarReporteCaCc } = require('./lib/transfCaCc/reporte');
@@ -2049,6 +2050,20 @@ function crearDependenciasCorrida(c, perfil, parametria) {
     // Ajuste de conciliación FX
     querySybase,
     ajustesHechos: (claves) => ajustesConciliacionStore.ajustesHechos(rootDir, claves),
+    // Cliente (CUIT y nombre) de las órdenes de BankService FX por comprobante.
+    clientesFx: async (comprobantes) => {
+      const mapa = new Map();
+      for (let i = 0; i < comprobantes.length; i += 500) {
+        const lote = comprobantes.slice(i, i + 500);
+        const filas = await mariadb.query(
+          rootDir,
+          `SELECT TRIM(LEADING '0' FROM comprobante) AS comprobante, customer_cuit, customer_nombre FROM fx_ordenes WHERE TRIM(LEADING '0' FROM comprobante) IN (${lote.map(() => '?').join(', ')})`,
+          lote
+        );
+        for (const f of filas) mapa.set(String(f.comprobante), { cuit: String(f.customer_cuit || ''), nombre: String(f.customer_nombre || '') });
+      }
+      return mapa;
+    },
     registrarAjuste: async (r) => {
       await ajustesConciliacionStore.registrarAjuste(rootDir, r, c.usuario);
       securityStore.writeSecurityLog(logsDir, `AJUSTE DE CONCILIACIÓN por '${c.usuario}': ${r.movcod} comprobante ${r.comprobante} cuenta ${r.cuenta} ${r.moneda} ${r.importe} (corrida ${c.id})`);

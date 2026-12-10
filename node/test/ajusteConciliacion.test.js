@@ -37,7 +37,7 @@ function deps(over = {}) {
 }
 const corrida = (csvText) => ({ id: 'a1', flow: FLOW, usuario: 'tester', csvText, estado: 'en_curso', log: [], avisos: [] });
 
-test('ajuste de conciliación: ejecuta solo los faltantes válidos, con la transacción de Sybase', async () => {
+test('ajuste de conciliación: ejecuta solo los faltantes válidos, con el movimiento como transacción', async () => {
   const csv = ['﻿' + ENC,
     fila(FALTA, '600', '25035', '5001', 'USD', '295,74'), // crédito OK
     fila(FALTA, '601', '25035', '5001 / 5002', 'ARS', '96900,00'), // cuenta ambigua
@@ -52,8 +52,8 @@ test('ajuste de conciliación: ejecuta solo los faltantes válidos, con la trans
   assert.strictEqual(c.estado, 'terminada');
   assert.deepStrictEqual([c.total, c.filasOk, c.filasError], [7, 2, 5]);
   assert.deepStrictEqual(r.llamadas.map((x) => [x.inputs.ajusteComprobante, x.inputs.ajusteTransaccion, x.inputs.ajusteSistema, x.inputs.ajusteMoneda, x.inputs.ajusteImporte, x.inputs.ajusteFecha, x.inputs.ajusteCuenta]), [
-    ['600', '7368', '5', '2', '295.74', '2026-12-04', '5001'],
-    ['603', '7369', '5', '0', '1640000.00', '2026-12-04', '5004'],
+    ['600', '25035', '5', '2', '295.74', '2026-12-04', '5001'],
+    ['603', '25034', '5', '0', '1640000.00', '2026-12-04', '5004'],
   ]);
   // Sin comillas en los renglones (el body es JSON).
   assert.strictEqual(r.llamadas[0].inputs.ajusteRenglon2, 'Nom.: CLIENTE PRUEBA');
@@ -109,11 +109,44 @@ test('ajuste de Loop: débito en la Caja de Ahorro y crédito en la Cuenta Corri
   const c = await ajuste.ejecutar({ id: 'l1', flow: FLOW_LOOP, usuario: 'tester', csvText: csv, estado: 'en_curso', log: [], avisos: [] }, r.d);
   assert.strictEqual(c.estado, 'terminada');
   assert.deepStrictEqual(r.llamadas.map((x) => [x.inputs.ajusteComprobante, x.inputs.ajusteSistema, x.inputs.ajusteTransaccion, x.inputs.ajusteCuenta, x.inputs.ajusteMoneda]), [
-    ['900', '3', '7002', '11000492', '0'],
-    ['901', '5', '7001', '5005', '2'],
-    ['901', '3', '7002', '11000493', '2'],
-    ['902', '3', '7004', '11000565', '0'],
+    ['900', '3', '25031', '11000492', '0'],
+    ['901', '5', '25030', '5005', '2'],
+    ['901', '3', '25031', '11000493', '2'],
+    ['902', '3', '25033', '11000565', '0'],
   ]);
   assert.match(r.lineas.error.join('\n'), /El 25031 en ARS va en la cuenta 11000492 y la fila dice 11000493/);
   assert.match(r.lineas.error.join('\n'), /no es un movimiento faltante/);
+});
+
+test('ajuste FX: renglones de 25001 a 25006 como los del proceso (cliente o Cocos según el movimiento)', async () => {
+  const r = deps({
+    querySybase: async (sql) => {
+      if (sql.includes('tgt_transaccion') && !sql.includes('tgl_deb_pendientes')) {
+        return ['25001', '25006'].map((m) => ({ sistcod: '3', trancod: m, movcod: m, tipofunc: '1' }))
+          .concat(['25002', '25003', '25004', '25005'].map((m) => ({ sistcod: '5', trancod: m, movcod: m, tipofunc: '1' })));
+      }
+      return [];
+    },
+    ajustesHechos: async () => [],
+    clientesFx: async () => new Map([['99874', { cuit: '20999999990', nombre: 'CLIENTE PRUEBA' }]]),
+  });
+  const filaFx = (mov, titular, cuenta, cuit, moneda, importe) => `Faltan movimientos en IBS;Venta de USD;99874;${mov};${titular};${cuenta};${cuit};${moneda};10/12/2026;${importe};;COMPLETED;x`;
+  const csv = [ENC,
+    filaFx('25001', 'Cocos Capital S.A.', '11000524', '30708424478', 'ARS', '20000,00'),
+    filaFx('25002', 'CLIENTE PRUEBA', '5001', '20999999990', 'ARS', '20000,00'),
+    filaFx('25003', 'CLIENTE PRUEBA', '5001', '20999999990', 'ARS', '20000,00'),
+    filaFx('25004', 'CLIENTE PRUEBA', '5002', '20999999990', 'USD', '12,19'),
+    filaFx('25005', 'CLIENTE PRUEBA', '5002', '20999999990', 'USD', '12,19'),
+    filaFx('25006', 'Cocos Capital S.A.', '11000525', '30708424478', 'USD', '12,19'),
+  ].join('\n');
+  const c = await ajuste.ejecutar(corrida(csv), r.d);
+  assert.strictEqual(c.filasOk, 6);
+  assert.deepStrictEqual(r.llamadas.map((x) => [x.inputs.ajusteTransaccion, x.inputs.ajusteRenglon1, x.inputs.ajusteRenglon2]), [
+    ['25001', 'Benef: CUIL Nro.: 20999999990', 'Nom.: CLIENTE PRUEBA'],
+    ['25002', 'Orig.: CUIT Nro.: 30708424478', 'Nom.: COCOS CAPITAL S.A'],
+    ['25003', 'Benef: CUIL Nro.: 20999999990', 'Nom.: CLIENTE PRUEBA'],
+    ['25004', 'Orig.: CUIL Nro.: 20999999990', 'Nom.: CLIENTE PRUEBA'],
+    ['25005', 'Benef: CUIT Nro.: 30708424478', 'Nom.: COCOS CAPITAL S.A'],
+    ['25006', 'Orig.: CUIL Nro.: 20999999990', 'Nom.: CLIENTE PRUEBA'],
+  ]);
 });
