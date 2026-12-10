@@ -1,0 +1,83 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const path = require('path');
+const ajuste = require('../lib/ajusteConciliacion');
+
+const FLOW = require(path.join(__dirname, '..', '..', 'Flows', 'ajuste-conciliacion-fx-files.json'));
+const ENC = 'Tipo;Operación;Comprobante;Movimiento;Titular;Cuenta;CUIT;Moneda;Fecha;Importe;Usuario;Estado BankService;Detalle';
+const fila = (tipo, comp, mov, cuenta, moneda, importe) => `${tipo};Venta (25034/25035);${comp};${mov};CLIENTE "PRUEBA";${cuenta};20999999990;${moneda};04/12/2026;${importe};;COMPLETED;detalle`;
+const FALTA = 'Falta el débito 25034 o el crédito 25035';
+
+function deps(over = {}) {
+  const r = { llamadas: [], registrados: [], sql: [], archivos: {}, lineas: { ok: [], error: [] } };
+  r.d = {
+    sistemasAbiertos: async () => ({ abiertos: true }),
+    querySybase: async (sql) => {
+      r.sql.push(sql);
+      if (sql.includes('tgt_transaccion') && !sql.includes('tgl_deb_pendientes')) {
+        return [{ sistcod: '5', trancod: '7369', movcod: '25034', tipofunc: '0' }, { sistcod: '5', trancod: '7368', movcod: '25035', tipofunc: '1' }];
+      }
+      if (sql.includes('tgl_movimientos')) return [{ comnro: '700', movcod: '25035', moncod: '2', cuecod: '5001' }];
+      return [];
+    },
+    ajustesHechos: async () => ['800|25035|USD'],
+    registrarAjuste: async (x) => r.registrados.push(x),
+    runFlow: async (nombre, inputs) => {
+      r.llamadas.push({ nombre, inputs });
+      return { log: [{ name: '1. Débito/Crédito en cuenta', status: 'Success' }], runLogFileName: 'http/101220261200000001-Ajuste-FX.log' };
+    },
+    appendOutput: async (runId, variant, header, line) => r.lineas[variant].push(line),
+    guardarOutput: async (runId, variant, content) => { const n = `${runId}${variant === 'error' ? '-error' : ''}.csv`; r.archivos[n] = content; return n; },
+    appendRunSummary: async () => {},
+    nuevoRunLogFileName: () => 'http/101220261200000001-Ajuste-FX.log',
+    ...over,
+  };
+  return r;
+}
+const corrida = (csvText) => ({ id: 'a1', flow: FLOW, usuario: 'tester', csvText, estado: 'en_curso', log: [], avisos: [] });
+
+test('ajuste de conciliación: ejecuta solo los faltantes válidos, con la transacción de Sybase', async () => {
+  const csv = ['﻿' + ENC,
+    fila(FALTA, '600', '25035', '5001', 'USD', '295,74'), // crédito OK
+    fila(FALTA, '601', '25035', '5001 / 5002', 'ARS', '96900,00'), // cuenta ambigua
+    fila('Débito pendiente', '602', '25034', '5003', 'ARS', '100,00'), // no es un faltante
+    fila(FALTA, '700', '25035', '5001', 'USD', '10,00'), // ya está en IBS
+    fila(FALTA, '800', '25035', '5001', 'USD', '10,00'), // ajuste ya hecho
+    fila(FALTA, '600', '25035', '5001', 'USD', '295,74'), // repetida en el archivo
+    fila('COMPLETED sin registro en IBS', '603', '25034', '5004', 'ARS', '1.640.000,00'), // débito OK
+  ].join('\r\n');
+  const r = deps();
+  const c = await ajuste.ejecutar(corrida(csv), r.d);
+  assert.strictEqual(c.estado, 'terminada');
+  assert.deepStrictEqual([c.total, c.filasOk, c.filasError], [7, 2, 5]);
+  assert.deepStrictEqual(r.llamadas.map((x) => [x.inputs.ajusteComprobante, x.inputs.ajusteTransaccion, x.inputs.ajusteSistema, x.inputs.ajusteMoneda, x.inputs.ajusteImporte, x.inputs.ajusteFecha, x.inputs.ajusteCuenta]), [
+    ['600', '7368', '5', '2', '295.74', '2026-12-04', '5001'],
+    ['603', '7369', '5', '0', '1640000.00', '2026-12-04', '5004'],
+  ]);
+  // Sin comillas en los renglones (el body es JSON).
+  assert.strictEqual(r.llamadas[0].inputs.ajusteRenglon2, 'Nom.: CLIENTE PRUEBA');
+  assert.strictEqual(r.llamadas[0].inputs.ajusteRenglon1, 'Benef.: CUIL Nro.: 20999999990');
+  assert.strictEqual(r.llamadas[1].inputs.ajusteRenglon1, 'Orig.: CUIL Nro.: 20999999990');
+  assert.deepStrictEqual(r.registrados.map((x) => `${x.comprobante}|${x.movcod}|${x.moneda}`), ['600|25035|USD', '603|25034|ARS']);
+  const motivos = r.lineas.error.map((l) => l.split(',').pop());
+  assert.strictEqual(motivos.length, 5);
+  assert.match(r.lineas.error.join('\n'), /ambigua/);
+  assert.match(r.lineas.error.join('\n'), /no es un movimiento faltante/);
+  assert.match(r.lineas.error.join('\n'), /ya está en IBS/);
+  assert.match(r.lineas.error.join('\n'), /ya se hizo antes/);
+  assert.match(r.lineas.error.join('\n'), /repetida en el archivo/);
+  assert.match(r.archivos['101220261200000001-Ajuste-FX.csv'], /^comprobante,movimiento,tipoMovimiento/);
+});
+
+test('ajuste de conciliación: con los sistemas cerrados no se ejecuta nada', async () => {
+  const r = deps({ sistemasAbiertos: async () => ({ abiertos: false, motivo: 'Los sistemas no están abiertos en Sybase: 5 Caja de Ahorro (estado 20).' }) });
+  const c = await ajuste.ejecutar(corrida([ENC, fila(FALTA, '600', '25035', '5001', 'USD', '1,00')].join('\n')), r.d);
+  assert.strictEqual(c.estado, 'rechazada');
+  assert.deepStrictEqual([r.llamadas.length, Object.keys(r.archivos).length], [0, 0]);
+});
+
+test('ajuste de conciliación: importes y fechas', () => {
+  assert.deepStrictEqual(['295,74', '1.640.000,00', '2500.5', '0,00', 'x'].map(ajuste.importeApi), ['295.74', '1640000.00', '2500.50', null, null]);
+  assert.deepStrictEqual([ajuste.fechaIso('04/12/2026'), ajuste.fechaIso('2026-12-04')], ['2026-12-04', null]);
+});

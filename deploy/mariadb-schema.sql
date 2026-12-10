@@ -515,6 +515,29 @@ ALTER TABLE fx_ordenes ADD COLUMN IF NOT EXISTS customer_nombre VARCHAR(255) NOT
 -- movimientos 25001-25012 y BANK contra 25034/25035.
 ALTER TABLE fx_ordenes ADD COLUMN IF NOT EXISTS funded_by VARCHAR(20) NOT NULL DEFAULT '' AFTER customer_nombre;
 
+-- Ajustes de conciliación ejecutados (flow "Ajuste de conciliación FX - File"): un
+-- débito o crédito por comprobante + movimiento + moneda, para no repetirlo si el
+-- mismo archivo de excepciones se vuelve a subir.
+CREATE TABLE IF NOT EXISTS ajustes_conciliacion (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  comprobante VARCHAR(30) NOT NULL,
+  movcod VARCHAR(10) NOT NULL,
+  moneda VARCHAR(3) NOT NULL,
+  cuenta VARCHAR(30) NOT NULL,
+  importe DECIMAL(18,2) NOT NULL,
+  fecha_operacion DATE NOT NULL,
+  sistcod VARCHAR(5) NOT NULL DEFAULT '',
+  trancod VARCHAR(10) NOT NULL DEFAULT '',
+  tipo_excepcion VARCHAR(120) NOT NULL DEFAULT '',
+  titular VARCHAR(255) NOT NULL DEFAULT '',
+  cuit VARCHAR(20) NOT NULL DEFAULT '',
+  id_mensaje VARCHAR(40) NOT NULL DEFAULT '',
+  ejecutado_por VARCHAR(255) NOT NULL DEFAULT '',
+  ejecutado_en DATETIME NOT NULL,
+  PRIMARY KEY (id),
+  UNIQUE KEY uk_ajustes_conciliacion (comprobante, movcod, moneda)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 -- Resultado de cada día conciliado (uno por día y lado: BUY / SELL); se pisa al reconciliar.
 CREATE TABLE IF NOT EXISTS fx_dias (
   fecha DATE NOT NULL,

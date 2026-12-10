@@ -31,6 +31,8 @@ const sybaseClient = require('./lib/sybaseClient');
 const sistemasAbiertos = require('./lib/sistemasAbiertos');
 const pfDebitosPendientes = require('./lib/pfDebitosPendientes');
 const corridaCsv = require('./lib/corridaCsv');
+const ajusteConciliacion = require('./lib/ajusteConciliacion');
+const ajustesConciliacionStore = require('./lib/ajustesConciliacionStore');
 const crypto = require('crypto');
 const transfCaCc = require('./lib/transfCaCc/servicio');
 const { generarReporte: generarReporteCaCc } = require('./lib/transfCaCc/reporte');
@@ -359,6 +361,7 @@ function handleFlowsGet(res) {
     name: f.name,
     description: f.description,
     inputMode: f.inputMode,
+    grupo: f.grupo || null,
     inputs: f.inputs,
     // Nombre corto opcional para el log/archivos de salida de esta corrida
     // (ver flowLogName en flowEngine.js) — el frontend lo necesita para
@@ -2036,6 +2039,13 @@ function crearDependenciasCorrida(c, perfil, parametria) {
     appendRunSummary: async (runLogFileName, summary) => flowEngine.appendRunSummary(logsDir, runLogFileName, summary),
     nuevoRunLogFileName: (flowObj) => flowEngine.generateRunLogFileName(flowObj),
     nuevoRunId: (flowName) => flowEngine.generateRunId({ name: flowName }),
+    // Ajuste de conciliación FX
+    querySybase,
+    ajustesHechos: (claves) => ajustesConciliacionStore.ajustesHechos(rootDir, claves),
+    registrarAjuste: async (r) => {
+      await ajustesConciliacionStore.registrarAjuste(rootDir, r, c.usuario);
+      securityStore.writeSecurityLog(logsDir, `AJUSTE DE CONCILIACIÓN por '${c.usuario}': ${r.movcod} comprobante ${r.comprobante} cuenta ${r.cuenta} ${r.moneda} ${r.importe} (corrida ${c.id})`);
+    },
   };
 }
 
@@ -2068,7 +2078,7 @@ async function handleCorridasPost(req, res, session) {
   const payload = await readJsonBody(req);
   const flows = flowStore.getFlows(flowsDir);
   const flow = flows.find((f) => f.name === payload.flowName) || null;
-  if (!flow || !corridaCsv.FLOWS_SERVIDOR.includes(flow.name)) {
+  if (!flow || ![...corridaCsv.FLOWS_SERVIDOR, ajusteConciliacion.FLOW].includes(flow.name)) {
     writeJsonResponse(res, 400, { error: `El flow '${payload.flowName}' no se procesa como corrida en el servidor.` });
     return;
   }
@@ -2101,7 +2111,8 @@ async function handleCorridasPost(req, res, session) {
   };
   corridas.set(c.id, c);
   securityStore.writeSecurityLog(logsDir, `CORRIDA ${c.id} iniciada por '${c.usuario}': flow='${flow.name}' archivo='${c.fileName}' perfil='${perfil.name}'`);
-  corridaCsv
+  const motor = flow.name === ajusteConciliacion.FLOW ? ajusteConciliacion : corridaCsv;
+  motor
     .ejecutar(c, crearDependenciasCorrida(c, perfil, parametria))
     .catch((err) => {
       c.estado = 'error';

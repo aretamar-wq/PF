@@ -104,6 +104,7 @@ function aplicarSoloConciliaciones() {
   const solo = soloConciliaciones();
   const ocultar = (el) => { if (el) el.style.display = solo ? 'none' : ''; };
   ocultar(document.getElementById('flowsGrupo'));
+  if (solo) document.getElementById('ajustesGrupo').style.display = 'none';
   for (const id of ['outputFilesBtn', 'dashboardBtn']) ocultar(document.getElementById(id).closest('li'));
   for (const id of ['closeConciliacionIbsBtn', 'tccCerrarBtn', 'fxCerrarBtn']) ocultar(document.getElementById(id));
   if (solo) {
@@ -140,18 +141,24 @@ async function loadFlows() {
   const res = await apiFetch('/api/flows');
   state.flows = await res.json();
 
+  // Los flows con "grupo": "ajustes" van en la sección Ajustes del panel izquierdo
+  // (debajo de Conciliaciones); el resto, en Flows.
   const list = document.getElementById('flowList');
+  const ajustes = document.getElementById('ajustesList');
   list.innerHTML = '';
+  ajustes.innerHTML = '';
   for (const flow of state.flows) {
     const li = document.createElement('li');
     li.textContent = flow.name;
     li.dataset.flowName = flow.name;
     li.addEventListener('click', () => selectFlow(flow.name));
-    list.appendChild(li);
+    (flow.grupo === 'ajustes' ? ajustes : list).appendChild(li);
   }
+  document.getElementById('ajustesGrupo').style.display = ajustes.children.length > 0 && !soloConciliaciones() ? '' : 'none';
 
-  if (state.flows.length > 0) {
-    selectFlow(state.flows[0].name);
+  const primero = state.flows.find((f) => f.grupo !== 'ajustes') || state.flows[0];
+  if (primero) {
+    selectFlow(primero.name);
   }
 }
 
@@ -170,7 +177,7 @@ function showMainSection(id) {
   if (id === 'flowDetail' && soloConciliaciones()) return;
   // Panel izquierdo: marca la conciliación abierta; al salir de flows, desmarca el flow.
   for (const li of document.querySelectorAll('#conciliacionesList li')) li.classList.toggle('selected', li.dataset.seccion === id);
-  if (id !== 'flowDetail') for (const li of document.querySelectorAll('#flowList li')) li.classList.remove('selected');
+  if (id !== 'flowDetail') for (const li of document.querySelectorAll('#flowList li, #ajustesList li')) li.classList.remove('selected');
   for (const sectionId of MAIN_SECTION_IDS) {
     document.getElementById(sectionId).style.display = sectionId === id ? '' : 'none';
   }
@@ -190,7 +197,7 @@ function selectFlow(name) {
 
   state.selectedFlow = state.flows.find((f) => f.name === name) || null;
 
-  document.querySelectorAll('#flowList li').forEach((li) => {
+  document.querySelectorAll('#flowList li, #ajustesList li').forEach((li) => {
     li.classList.toggle('selected', li.dataset.flowName === name);
   });
 
