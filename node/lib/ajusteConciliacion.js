@@ -297,7 +297,7 @@ async function ejecutar(c, d) {
           idMensajeGenerado: f.idMensaje,
         };
         try {
-          const r = await d.runFlow(FLOW, inputs, runLogFileName);
+          const r = await d.runFlow(c.flow.name, inputs, runLogFileName);
           runLogFileName = r.runLogFileName || runLogFileName;
           entries = r.log;
         } catch (err) {
