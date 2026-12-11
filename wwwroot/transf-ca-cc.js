@@ -72,7 +72,12 @@
       $('tccArchivos').value = '';
       $('tccCargaResultado').innerHTML = data.resultados.map((r) => {
         if (r.error) return `<p class="tcc-aviso">${esc(r.nombre)}: ${esc(r.error)}</p>`;
-        if (r.yaCargado) return `<p class="tcc-aviso">${esc(r.nombre)}: archivo ya cargado (${esc(r.cargaPrevia.nombre)}, ${esc(r.cargaPrevia.cargado_en)}). No se procesó de nuevo${r.datosCompletados ? `; se completaron el titular, el destinatario y sus CUIT de ${fmtNum(r.datosCompletados)} operación(es)` : ''}${r.agregadas ? `; se agregaron ${fmtNum(r.agregadas)} operación(es) que no estaban en la base` : ''}.</p>`;
+        if (r.yaCargado) {
+          // Las filas que siguen rechazadas (con su motivo), para ver por qué no entran.
+          const rech = (r.rechazos || []).map((x) => `Fila ${x.fila}${x.comprobante ? ` (comprobante ${esc(x.comprobante)})` : ''}: rechazada, ${esc(x.motivo)}`);
+          return `<p class="tcc-aviso">${esc(r.nombre)}: archivo ya cargado (${esc(r.cargaPrevia.nombre)}, ${esc(r.cargaPrevia.cargado_en)}). No se procesó de nuevo${r.datosCompletados ? `; se completaron el titular, el destinatario y sus CUIT de ${fmtNum(r.datosCompletados)} operación(es)` : ''}${r.agregadas ? `; se agregaron ${fmtNum(r.agregadas)} operación(es) que no estaban en la base` : ''}${rech.length ? `; ${fmtNum(rech.length)} fila(s) siguen rechazadas` : ''}.</p>` +
+            (rech.length ? `<details><summary>Ver ${rech.length} fila(s) rechazadas</summary><div class="tcc-suave">${rech.slice(0, 500).join('<br>')}</div></details>` : '');
+        }
         const problemas = [...r.rechazos.map((x) => `Fila ${x.fila}${x.comprobante ? ` (comprobante ${esc(x.comprobante)})` : ''}: rechazada, ${esc(x.motivo)}`), ...r.conflictos.map((x) => `Fila ${x.fila} (comprobante ${esc(x.comprobante)}): conflicto, ${esc(x.motivo)}`)];
         return `<p>${esc(r.nombre)}: ${fmtNum(r.leidas)} leídas, ${fmtNum(r.insertadas)} insertadas, ${fmtNum(r.actualizadas)} actualizadas, ${fmtNum(r.sinCambios)} sin cambios, ${fmtNum(r.rechazadas)} rechazadas, ${fmtNum(r.conflictos.length)} conflictos.</p>` +
           (problemas.length ? `<details><summary>Ver ${problemas.length} fila(s) con problemas</summary><div class="tcc-suave">${problemas.slice(0, 500).join('<br>')}</div></details>` : '');
