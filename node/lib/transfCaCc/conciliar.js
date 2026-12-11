@@ -103,6 +103,13 @@ function conciliar({ movimientos, pendientes, operaciones, config }) {
     // BankService del comprobante (si hay).
     const op = ops.get(String(resto.comprobante || '')) || {};
     const e = { tipo: conCodigos(tipo), comprobante: '', titular: op.titular || '', cuit: op.cuit || '', contraparteNombre: op.destinatario || '', contraparteCuit: op.cuitDestinatario || '', cuenta: '', moneda: '', fecha: '', importe: null, usuario: '', estadoBs: '', detalle: '', ...resto };
+    // Transferencia CC -> CA: el débito va en la Cuenta Corriente (cuecod, el CBU origen)
+    // y el crédito en la Caja de Ahorro del cliente (cuecodDestino).
+    if (op.sentido === 'CC_CA') {
+      e.sentido = 'CC_CA';
+      e.cuentaDestino = op.cuecodDestino || '';
+      e.detalle += ` Transferencia CC -> CA: de la Cuenta Corriente ${op.cuecod} a la Caja de Ahorro ${op.cuecodDestino || '?'}.`;
+    }
     // Operación de un día no hábil: se informa el día real.
     if (fechaOriginal) e.detalle += ` Operación del ${fechaOriginal.split('-').reverse().join('/')} (no hábil), asignada al próximo día hábil.`;
     excepciones.push(e);
