@@ -117,6 +117,7 @@ test('ajuste de Loop: débito en la Caja de Ahorro y crédito en la Cuenta Corri
     ['902', '3', '25033', '11000565', '0'],
   ]);
   assert.deepStrictEqual(r.llamadas.map((x) => x.inputs.ajusteRenglon1.split(':')[0]), ['Benef', 'Orig.', 'Benef', 'Benef']);
+  assert.ok(r.llamadas.every((x) => x.nombre === 'Ajuste de conciliación Loop - File'));
   assert.match(r.lineas.error.join('\n'), /El 25031 en ARS va en la cuenta 11000492 y la fila dice 11000493/);
   assert.match(r.lineas.error.join('\n'), /no es un movimiento faltante/);
 });
