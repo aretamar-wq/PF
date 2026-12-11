@@ -351,3 +351,19 @@ test('movimientos de una operación PENDING_EXECUTION suman en Débitos y Crédi
   const c = calculo.coloresTransferencias(ind);
   assert.deepStrictEqual([c.debitos, c.creditos], ['err', 'err']);
 });
+
+test('Transferencia CC -> CA: débito en la Cuenta Corriente y crédito en la Caja de Ahorro, sin excepciones', () => {
+  const cfg = { ...config, movDebito: '25032', movCredito: '25033' };
+  const ccCa = { ...op(300, '2026-11-16', 1000, { cuecod: '11000565' }), sentido: 'CC_CA', cuecodDestino: '5001' };
+  const movimientos = ibs.normalizarMovimientos([
+    mov(300, '16/11/2026', 25032, 1000, { cuecod: 11000565, sistcod: 3 }),
+    mov(300, '16/11/2026', 25033, 1000, { cuecod: 5001, sistcod: 5 }),
+  ], cfg).movimientos;
+  const r = conciliar({ movimientos, pendientes: [], operaciones: [ccCa], config: cfg });
+  assert.strictEqual(r.operaciones[0].clase, 'ejecutada');
+  assert.deepStrictEqual(r.excepciones, []);
+  // Sin el débito: la excepción dice que es CC -> CA y no se marca para ajuste.
+  const sin = conciliar({ movimientos: movimientos.filter((m) => m.movcod === '25033'), pendientes: [], operaciones: [ccCa], config: cfg });
+  assert.ok(sin.excepciones.length > 0);
+  assert.ok(sin.excepciones.every((e) => e.sentido === 'CC_CA' && /Transferencia CC -> CA: de la Cuenta Corriente 11000565 a la Caja de Ahorro 5001/.test(e.detalle)));
+});

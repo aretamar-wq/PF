@@ -411,6 +411,11 @@ ALTER TABLE bankservice_movimientos ADD COLUMN IF NOT EXISTS cuit_titular VARCHA
 ALTER TABLE bankservice_movimientos ADD COLUMN IF NOT EXISTS titular VARCHAR(255) NOT NULL DEFAULT '' AFTER error;
 ALTER TABLE bankservice_movimientos ADD COLUMN IF NOT EXISTS destinatario VARCHAR(255) NOT NULL DEFAULT '' AFTER titular;
 ALTER TABLE bankservice_movimientos ADD COLUMN IF NOT EXISTS cuit_destinatario VARCHAR(20) NOT NULL DEFAULT '' AFTER destinatario;
+-- Sentido de la transferencia: CA_CC (de la Caja de Ahorro del cliente a una Cuenta
+-- Corriente, lo habitual) o CC_CA (de una Cuenta Corriente a la Caja de Ahorro del
+-- cliente, cuecod_destino). cuecod es siempre la cuenta del CBU origen.
+ALTER TABLE bankservice_movimientos ADD COLUMN IF NOT EXISTS sentido VARCHAR(5) NOT NULL DEFAULT 'CA_CC' AFTER cuit_destinatario;
+ALTER TABLE bankservice_movimientos ADD COLUMN IF NOT EXISTS cuecod_destino VARCHAR(20) NOT NULL DEFAULT '' AFTER sentido;
 
 -- Cada cambio de estado (incluido el alta) de una operación de BankService.
 CREATE TABLE IF NOT EXISTS bankservice_auditoria (

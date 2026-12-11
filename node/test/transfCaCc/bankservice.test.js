@@ -36,10 +36,10 @@ function conexionFalsa() {
       }
       if (/^\s*INSERT INTO bankservice_movimientos/.test(sql)) {
         if (conn.fallarEn === p[0]) throw new Error('falla simulada');
-        db.movs.set(p[0], { comprobante: p[0], moncod: p[1], cuecod: p[2], cuit_titular: p[3], monto: p[4], estado: p[5], creada: p[6], ejecutada: p[7], fecha_operacion: p[8], error: p[9], titular: p[10], destinatario: p[11], cuit_destinatario: p[12] });
+        db.movs.set(p[0], { comprobante: p[0], moncod: p[1], cuecod: p[2], cuit_titular: p[3], monto: p[4], estado: p[5], creada: p[6], ejecutada: p[7], fecha_operacion: p[8], error: p[9], titular: p[10], destinatario: p[11], cuit_destinatario: p[12], sentido: p[13], cuecod_destino: p[14] });
         return [{}];
       }
-      if (/^\s*UPDATE bankservice_movimientos/.test(sql)) { db.movs.set(p[14], { comprobante: p[14], moncod: p[0], cuecod: p[1], cuit_titular: p[2], monto: p[3], estado: p[4], creada: p[5], ejecutada: p[6], fecha_operacion: p[7], error: p[8], titular: p[9], destinatario: p[10], cuit_destinatario: p[11] }); return [{}]; }
+      if (/^\s*UPDATE bankservice_movimientos/.test(sql)) { db.movs.set(p[16], { comprobante: p[16], moncod: p[0], cuecod: p[1], cuit_titular: p[2], monto: p[3], estado: p[4], creada: p[5], ejecutada: p[6], fecha_operacion: p[7], error: p[8], titular: p[9], destinatario: p[10], cuit_destinatario: p[11], sentido: p[12], cuecod_destino: p[13] }); return [{}]; }
       if (/^INSERT INTO bankservice_auditoria/.test(sql)) { db.auditoria.push(/NULL/.test(sql) ? [p[0], null, p[1]] : p.slice(0, 3)); return [{}]; }
       if (/^UPDATE bankservice_cargas/.test(sql)) return [{}];
       throw new Error('consulta no prevista: ' + sql);
@@ -62,6 +62,31 @@ test('leerArchivo: rechaza fila por fila con motivo y valida el CBU según la mo
   assert.strictEqual(r.filas.length, 1);
   assert.deepStrictEqual(r.rechazadas.map((x) => x.fila), [3, 4, 5, 6]);
   assert.match(r.rechazadas[1].motivo, /dígitos 9 y 10/);
+});
+
+// Transferencia CC -> CA: CBU origen de una Cuenta Corriente (01) y destino en la Caja de
+// Ahorro del cliente (02). Cuentas ficticias.
+const filaCcCa = (comp, destino = '3120001902000000050011') =>
+  [comp, '2026-11-16 10:00:00', '2026-11-16 10:00:05', 'APPROVED', 'COCOS', '30708424478', '3120001901000110005659', destino, '"PEREZ, JUAN"', '20111111112', '1000', 'ARS', '—', '—'].join(',');
+
+test('leerArchivo: transferencia CC -> CA (origen Cuenta Corriente, destino Caja de Ahorro)', () => {
+  const r = bs.leerArchivo('a.csv', csv(filaCcCa(1), filaCcCa(2, '3120001901000110004922')), config);
+  assert.deepStrictEqual(r.filas.map((f) => [f.comprobante, f.sentido, f.cuecod, f.cuecodDestino]), [['1', 'CC_CA', '11000565', '5001']]);
+  assert.match(r.rechazadas[0].motivo, /CBU destino no es una Caja de Ahorro/);
+  assert.strictEqual(bs.leerArchivo('a.csv', csv(fila(3, 'APPROVED')), config).filas[0].sentido, 'CA_CC');
+});
+
+test('archivo ya cargado: agrega las operaciones que no estaban en la base (antes rechazadas)', async () => {
+  const conn = conexionFalsa();
+  const contenido = csv(fila(1, 'APPROVED'), filaCcCa(2));
+  await cargar(conn, 'dic.csv', contenido);
+  conn.db.movs.delete('2'); // como si se hubiera rechazado con la regla anterior
+  const r = await cargar(conn, 'dic.csv', contenido);
+  assert.ok(r.yaCargado);
+  assert.strictEqual(r.agregadas, 1);
+  assert.deepStrictEqual([conn.db.movs.get('2').sentido, conn.db.movs.get('2').cuecod, conn.db.movs.get('2').cuecod_destino], ['CC_CA', '11000565', '5001']);
+  const otra = await cargar(conn, 'dic.csv', contenido);
+  assert.strictEqual(otra.agregadas, 0);
 });
 
 test('leerArchivo: encabezado incompleto rechaza el archivo', () => {
