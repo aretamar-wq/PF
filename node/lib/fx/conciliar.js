@@ -211,7 +211,7 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config, feriad
         else r.faltan.push(def.cod);
         continue;
       }
-      if (lista.length > 1) exc(TIPOS.DUPLICADO, { ...base, movcod: def.cod, titular: titularDe(def.cod, o), cuit: cuitDe(def.cod, o), cuenta: lista[0].cuecod, moneda: def.moneda, importe: lista.reduce((s, m) => s + m.importe, 0), usuario: lista[0].usuario, detalle: `${lista.length} movimientos ${def.cod} (${def.nombre}): ${lista.map((m) => `${dinero(def.moneda, m.importe)} del ${dmy(m.fecha)}`).join(', ')}.` });
+      if (lista.length > 1) exc(TIPOS.DUPLICADO, { ...base, movcod: def.cod, titular: titularDe(def.cod, o), cuit: cuitDe(def.cod, o), cuenta: lista[0].cuecod, moneda: def.moneda, importe: esperado(def.moneda), usuario: lista[0].usuario, detalle: `${lista.length} movimientos ${def.cod} (${def.nombre}): ${lista.map((m) => `${dinero(def.moneda, m.importe)} del ${dmy(m.fecha)}`).join(', ')}.` });
       for (const m of lista) {
         if (cuentaFija(def.cod) && String(m.cuecod) !== cuentaFija(def.cod)) {
           exc(TIPOS.CUENTA, { ...base, movcod: def.cod, titular: titularDe(def.cod, o), cuit: cuitDe(def.cod, o), moneda: def.moneda, cuenta: m.cuecod, importe: m.importe, usuario: m.usuario, detalle: `El ${def.cod} (${def.nombre}) está en la cuenta ${m.cuecod} y tiene que ir en la ${cuentaFija(def.cod)}.` });
@@ -452,7 +452,7 @@ function conciliar({ movimientos: todosMovs, pendientes, ordenes, config, feriad
       }
       if (mvs.length > 1) {
         diferencias++;
-        exc(TIPOS.EXTRA_DUPLICADO, { ...base, movcod: pata.cod, cuenta: mvs[0].cuecod, moneda: mvs[0].moneda, importe: mvs.reduce((t, x) => t + x.importe, 0), usuario: mvs[0].usuario, detalle: `${mvs.length} movimientos ${pata.cod}: ${desc(mvs)}.` });
+        exc(TIPOS.EXTRA_DUPLICADO, { ...base, movcod: pata.cod, cuenta: mvs[0].cuecod, moneda: mvs[0].moneda, importe: esperado(mvs[0].moneda), usuario: mvs[0].usuario, detalle: `${mvs.length} movimientos ${pata.cod}: ${desc(mvs)}.` });
       }
       for (const x of mvs) {
         const b = { ...base, movcod: x.movcod, cuenta: x.cuecod, moneda: x.moneda, importe: x.importe, usuario: x.usuario };

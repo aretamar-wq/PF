@@ -137,7 +137,7 @@ function conciliar({ movimientos, pendientes, operaciones, config }) {
           exc(TIPOS.CREDITO_FALTANTE, { ...base, usuario: d.usuario, detalle: `IBS tiene el débito del ${d.fecha.split('-').reverse().join('/')} por ${dinero(d.moncod, d.importe)} y no tiene el crédito ${config.movCredito} de la operación.` });
         }
         if (creditos.length > 1) {
-          exc(TIPOS.MAS_DE_UN_CREDITO, { ...base, importe: creditos.reduce((s, c) => s + c.importe, 0), usuario: creditos[0].usuario, detalle: `${creditos.length} créditos ${config.movCredito}: ${creditos.map((c) => `${dinero(c.moncod, c.importe)} (${c.fecha.split('-').reverse().join('/')}, cuenta ${c.cuecod})`).join(', ')}.` });
+          exc(TIPOS.MAS_DE_UN_CREDITO, { ...base, usuario: creditos[0].usuario, detalle: `${creditos.length} créditos ${config.movCredito}: ${creditos.map((c) => `${dinero(c.moncod, c.importe)} (${c.fecha.split('-').reverse().join('/')}, cuenta ${c.cuecod})`).join(', ')}.` });
         }
         for (const c of creditos) {
           if (c.importe !== o.monto) exc(TIPOS.CREDITO_IMPORTE, { ...base, importe: c.importe, usuario: c.usuario, detalle: `IBS acreditó ${dinero(c.moncod, c.importe)} el ${c.fecha.split('-').reverse().join('/')} y BankService dice ${dinero(o.moncod, o.monto)}.` });
@@ -201,7 +201,7 @@ function conciliar({ movimientos, pendientes, operaciones, config }) {
     const o = ops.get(comprobante);
     const base = { comprobante, cuenta: debitos[0].cuecod, moneda: etiqueta(debitos[0].moncod), fecha: debitos[0].fechaFiltro || debitos[0].fecha, usuario: debitos[0].usuario, estadoBs: o ? o.estado : '' };
     if (debitos.length > 1) {
-      exc(TIPOS.MAS_DE_UN_DEBITO, { ...base, importe: debitos.reduce((s, d) => s + d.importe, 0), detalle: `${debitos.length} débitos ${config.movDebito}: ${debitos.map((d) => `${dinero(d.moncod, d.importe)} (${d.fecha})`).join(', ')}.` });
+      exc(TIPOS.MAS_DE_UN_DEBITO, { ...base, importe: o ? o.monto : debitos[0].importe, detalle: `${debitos.length} débitos ${config.movDebito}: ${debitos.map((d) => `${dinero(d.moncod, d.importe)} (${d.fecha})`).join(', ')}.` });
     }
     if (!o) {
       for (const d of debitos) {
