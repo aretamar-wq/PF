@@ -68,7 +68,20 @@ function leerArchivo(nombre, contenido, config) {
     if (g('Ejecutada') && !ejecutada) { rechazar(`fecha Ejecutada inválida '${g('Ejecutada')}'`); continue; }
     const cbu = g('CBU origen');
     if (!/^\d{22}$/.test(cbu)) { rechazar('CBU origen inválido (no son 22 dígitos)'); continue; }
-    if (cbu.slice(8, 10) !== config.digitosCbuMoneda[moneda]) {
+    // Sentido: CA -> CC (origen en la Caja de Ahorro del cliente, lo habitual) o CC -> CA
+    // (origen en una Cuenta Corriente y destino en la Caja de Ahorro del cliente).
+    const cuentaCorriente = (config.digitosCbuCuentaCorriente || {})[moneda];
+    let sentido = 'CA_CC';
+    let cuecodDestino = '';
+    if (cuentaCorriente && cbu.slice(8, 10) === cuentaCorriente) {
+      const destino = g('CBU destino');
+      if (!/^\d{22}$/.test(destino) || destino.slice(8, 10) !== config.digitosCbuMoneda[moneda]) {
+        rechazar(`CBU origen de una Cuenta Corriente (${cbu.slice(8, 10)}) y el CBU destino no es una Caja de Ahorro en ${moneda} (${config.digitosCbuMoneda[moneda]})`);
+        continue;
+      }
+      sentido = 'CC_CA';
+      cuecodDestino = String(parseInt(destino.slice(10, 21), 10));
+    } else if (cbu.slice(8, 10) !== config.digitosCbuMoneda[moneda]) {
       rechazar(`los dígitos 9 y 10 del CBU origen (${cbu.slice(8, 10)}) no corresponden a ${moneda} (${config.digitosCbuMoneda[moneda]})`);
       continue;
     }
@@ -78,6 +91,8 @@ function leerArchivo(nombre, contenido, config) {
       comprobante,
       moncod: config.monedas[moneda],
       cuecod: String(parseInt(cbu.slice(10, 21), 10)),
+      sentido,
+      cuecodDestino,
       cuit: g('CUIT titular').replace(/\D/g, '').slice(0, 20),
       titular: g('Titular').slice(0, 255),
       destinatario: g('Destinatario').slice(0, 255),
@@ -102,7 +117,8 @@ const mismoValor = (a, b) =>
   a.moncod === String(b.moncod) && a.cuecod === String(b.cuecod) && a.cuit === String(b.cuit_titular || '') && montoDecimal(a.monto) === Number(b.monto).toFixed(2) &&
   a.estado === b.estado && a.creada === String(b.creada) && (a.ejecutada || null) === (b.ejecutada || null) &&
   a.fechaOperacion === String(b.fecha_operacion).slice(0, 10) && a.error === String(b.error || '') &&
-  a.titular === String(b.titular || '') && a.destinatario === String(b.destinatario || '') && a.cuitDestinatario === String(b.cuit_destinatario || '');
+  a.titular === String(b.titular || '') && a.destinatario === String(b.destinatario || '') && a.cuitDestinatario === String(b.cuit_destinatario || '') &&
+  a.sentido === String(b.sentido || 'CA_CC') && a.cuecodDestino === String(b.cuecod_destino || '');
 
 // Decide qué hacer con una fila del archivo frente a lo que ya está en la base.
 // -> 'insertar' | 'actualizar' | 'sin-cambios' | 'conflicto'
@@ -112,6 +128,17 @@ function decidir(nueva, existente) {
   const antes = existente.estado;
   if (FINALES.includes(antes) && nueva.estado !== antes) return 'conflicto';
   return 'actualizar';
+}
+
+const valoresDe = (f, cargaId, ahora) => [f.moncod, f.cuecod, f.cuit, montoDecimal(f.monto), f.estado, f.creada, f.ejecutada, f.fechaOperacion, f.error, f.titular, f.destinatario, f.cuitDestinatario, f.sentido, f.cuecodDestino, cargaId, ahora];
+
+async function insertarOperacion(conn, f, cargaId, ahora) {
+  await conn.query(
+    `INSERT INTO bankservice_movimientos (comprobante, moncod, cuecod, cuit_titular, monto, estado, creada, ejecutada, fecha_operacion, error, titular, destinatario, cuit_destinatario, sentido, cuecod_destino, carga_id, cargado_en)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [f.comprobante, ...valoresDe(f, cargaId, ahora)]
+  );
+  await conn.query('INSERT INTO bankservice_auditoria (comprobante, estado_anterior, estado_nuevo, carga_id, fecha) VALUES (?, NULL, ?, ?, ?)', [f.comprobante, f.estado, cargaId, ahora]);
 }
 
 // conn: conexión mysql2/promise (con beginTransaction/commit/rollback/query).
@@ -136,7 +163,30 @@ async function cargarArchivo(conn, archivo, usuario, ahora, config) {
       );
       datosCompletados += (r && r.affectedRows) || 0;
     }
-    return { nombre: archivo.nombre, yaCargado: true, datosCompletados, cargaPrevia: previas[0], mensaje: `archivo ya cargado (${previas[0].nombre}, ${previas[0].cargado_en})` };
+    // Y se agregan las operaciones del archivo que no están en la base: las que se
+    // rechazaron con reglas anteriores y ahora se aceptan (por ejemplo, CC -> CA).
+    let agregadas = 0;
+    await conn.beginTransaction();
+    try {
+      for (let i = 0; i < leido.filas.length; i += 500) {
+        const lote = leido.filas.slice(i, i + 500);
+        const [existentes] = await conn.query(
+          `SELECT comprobante, moncod FROM bankservice_movimientos WHERE comprobante IN (${lote.map(() => '?').join(', ')}) FOR UPDATE`,
+          lote.map((f) => f.comprobante)
+        );
+        const hay = new Set(existentes.map((e) => String(e.comprobante)));
+        for (const f of lote) {
+          if (hay.has(f.comprobante)) continue;
+          await insertarOperacion(conn, f, previas[0].id, ahora);
+          agregadas++;
+        }
+      }
+      await conn.commit();
+    } catch (err) {
+      await conn.rollback();
+      throw err;
+    }
+    return { nombre: archivo.nombre, yaCargado: true, datosCompletados, agregadas, rechazadas: leido.rechazadas.length, rechazos: leido.rechazadas, cargaPrevia: previas[0], mensaje: `archivo ya cargado (${previas[0].nombre}, ${previas[0].cargado_en})` };
   }
   const r = { nombre: archivo.nombre, hash: leido.hash, leidas: leido.leidas, insertadas: 0, actualizadas: 0, sinCambios: 0, rechazadas: leido.rechazadas.length, conflictos: [], rechazos: leido.rechazadas };
   const fechas = leido.filas.map((f) => f.fechaOperacion).sort();
@@ -152,7 +202,7 @@ async function cargarArchivo(conn, archivo, usuario, ahora, config) {
     for (let i = 0; i < leido.filas.length; i += 500) {
       const lote = leido.filas.slice(i, i + 500);
       const [existentes] = await conn.query(
-        `SELECT comprobante, moncod, cuecod, cuit_titular, monto, estado, creada, ejecutada, fecha_operacion, error, titular, destinatario, cuit_destinatario FROM bankservice_movimientos
+        `SELECT comprobante, moncod, cuecod, cuit_titular, monto, estado, creada, ejecutada, fecha_operacion, error, titular, destinatario, cuit_destinatario, sentido, cuecod_destino FROM bankservice_movimientos
          WHERE comprobante IN (${lote.map(() => '?').join(', ')}) FOR UPDATE`,
         lote.map((f) => f.comprobante)
       );
@@ -160,18 +210,13 @@ async function cargarArchivo(conn, archivo, usuario, ahora, config) {
       for (const f of lote) {
         const e = porComp.get(f.comprobante);
         const accion = decidir(f, e);
-        const valores = [f.moncod, f.cuecod, f.cuit, montoDecimal(f.monto), f.estado, f.creada, f.ejecutada, f.fechaOperacion, f.error, f.titular, f.destinatario, f.cuitDestinatario, cargaId, ahora];
+        const valores = valoresDe(f, cargaId, ahora);
         if (accion === 'insertar') {
-          await conn.query(
-            `INSERT INTO bankservice_movimientos (comprobante, moncod, cuecod, cuit_titular, monto, estado, creada, ejecutada, fecha_operacion, error, titular, destinatario, cuit_destinatario, carga_id, cargado_en)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [f.comprobante, ...valores]
-          );
-          await conn.query('INSERT INTO bankservice_auditoria (comprobante, estado_anterior, estado_nuevo, carga_id, fecha) VALUES (?, NULL, ?, ?, ?)', [f.comprobante, f.estado, cargaId, ahora]);
+          await insertarOperacion(conn, f, cargaId, ahora);
           r.insertadas++;
         } else if (accion === 'actualizar') {
           await conn.query(
-            `UPDATE bankservice_movimientos SET moncod = ?, cuecod = ?, cuit_titular = ?, monto = ?, estado = ?, creada = ?, ejecutada = ?, fecha_operacion = ?, error = ?, titular = ?, destinatario = ?, cuit_destinatario = ?, carga_id = ?, cargado_en = ?
+            `UPDATE bankservice_movimientos SET moncod = ?, cuecod = ?, cuit_titular = ?, monto = ?, estado = ?, creada = ?, ejecutada = ?, fecha_operacion = ?, error = ?, titular = ?, destinatario = ?, cuit_destinatario = ?, sentido = ?, cuecod_destino = ?, carga_id = ?, cargado_en = ?
              WHERE comprobante = ?`,
             [...valores, f.comprobante]
           );
@@ -208,6 +253,8 @@ function operacionesDesdeFilas(filas) {
     titular: String(f.titular || ''),
     destinatario: String(f.destinatario || ''),
     cuitDestinatario: String(f.cuit_destinatario || ''),
+    sentido: String(f.sentido || 'CA_CC'),
+    cuecodDestino: String(f.cuecod_destino || ''),
     monto: Math.round(Number(f.monto) * 100),
     estado: f.estado,
     creada: String(f.creada || ''),

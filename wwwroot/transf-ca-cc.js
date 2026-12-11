@@ -21,7 +21,9 @@
     return m ? { deb: m[1], cre: m[2] } : { deb: '25030', cre: '25031' };
   };
   const puedeAjustar = () => !!(typeof state !== 'undefined' && state.currentUser && state.currentUser.role === 'admin');
-  const esAjustable = (e) => AJUSTABLES.includes(sinPar(e.tipo));
+  // Las transferencias CC -> CA (de una Cuenta Corriente a la Caja de Ahorro del cliente)
+  // todavía no se ajustan desde acá: el ajuste espera el débito en la Caja de Ahorro.
+  const esAjustable = (e) => AJUSTABLES.includes(sinPar(e.tipo)) && e.sentido !== 'CC_CA';
   const claveExc = (e) => [e.tipo, e.comprobante, e.moneda, e.cuenta, e.fecha].join('|');
   const COLUMNAS_EXC = [['tipo', 'Tipo'], ['comprobante', 'Comprobante', 'num'], ['cuenta', 'Cuenta', 'num'], ['titular', 'Titular'], ['cuit', 'CUIT'],
     ['contraparteNombre', 'Descripción Contraparte'], ['contraparteCuit', 'CUIT Contraparte'], ['moneda', 'Moneda'],
@@ -70,7 +72,7 @@
       $('tccArchivos').value = '';
       $('tccCargaResultado').innerHTML = data.resultados.map((r) => {
         if (r.error) return `<p class="tcc-aviso">${esc(r.nombre)}: ${esc(r.error)}</p>`;
-        if (r.yaCargado) return `<p class="tcc-aviso">${esc(r.nombre)}: archivo ya cargado (${esc(r.cargaPrevia.nombre)}, ${esc(r.cargaPrevia.cargado_en)}). No se procesó de nuevo${r.datosCompletados ? `; se completaron el titular, el destinatario y sus CUIT de ${fmtNum(r.datosCompletados)} operación(es)` : ''}.</p>`;
+        if (r.yaCargado) return `<p class="tcc-aviso">${esc(r.nombre)}: archivo ya cargado (${esc(r.cargaPrevia.nombre)}, ${esc(r.cargaPrevia.cargado_en)}). No se procesó de nuevo${r.datosCompletados ? `; se completaron el titular, el destinatario y sus CUIT de ${fmtNum(r.datosCompletados)} operación(es)` : ''}${r.agregadas ? `; se agregaron ${fmtNum(r.agregadas)} operación(es) que no estaban en la base` : ''}.</p>`;
         const problemas = [...r.rechazos.map((x) => `Fila ${x.fila}${x.comprobante ? ` (comprobante ${esc(x.comprobante)})` : ''}: rechazada, ${esc(x.motivo)}`), ...r.conflictos.map((x) => `Fila ${x.fila} (comprobante ${esc(x.comprobante)}): conflicto, ${esc(x.motivo)}`)];
         return `<p>${esc(r.nombre)}: ${fmtNum(r.leidas)} leídas, ${fmtNum(r.insertadas)} insertadas, ${fmtNum(r.actualizadas)} actualizadas, ${fmtNum(r.sinCambios)} sin cambios, ${fmtNum(r.rechazadas)} rechazadas, ${fmtNum(r.conflictos.length)} conflictos.</p>` +
           (problemas.length ? `<details><summary>Ver ${problemas.length} fila(s) con problemas</summary><div class="tcc-suave">${problemas.slice(0, 500).join('<br>')}</div></details>` : '');

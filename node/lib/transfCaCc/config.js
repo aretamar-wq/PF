@@ -30,5 +30,9 @@ module.exports = {
   etiquetaMoneda: { 0: 'ARS', 2: 'USD' },
   // Dígitos 9 y 10 del CBU origen según la moneda.
   digitosCbuMoneda: { ARS: '02', USD: '06' },
+  // Dígitos 9 y 10 del CBU de una Cuenta Corriente según la moneda. Una operación con el
+  // CBU origen de una Cuenta Corriente (por ejemplo, la 11000565) y el destino en la Caja
+  // de Ahorro del cliente es una transferencia CC -> CA: se carga con sentido 'CC_CA'.
+  digitosCbuCuentaCorriente: { ARS: '01' },
   estados: ['APPROVED', 'FAILED', 'PENDING_EXECUTION'],
 };
