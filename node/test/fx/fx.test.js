@@ -71,6 +71,8 @@ test('conciliar: clases de órdenes y excepciones', () => {
   ].sort());
   const pend = r.excepciones.find((e) => e.tipo === TIPOS.PENDIENTE);
   assert.deepStrictEqual([pend.cuenta, pend.cuit, pend.lado, pend.moneda], ['5000', '20111111112', 'BUY', 'ARS']);
+  // Duplicado: el importe es el de la orden (1.600.000 en pesos), no la suma de los dos movimientos.
+  assert.strictEqual(r.excepciones.find((e) => e.tipo === TIPOS.DUPLICADO).importe, r.ordenes.find((x) => x.id === 'fxo_13').ars);
   // La cuenta del cliente en pesos sale del 25002 (misma Caja de Ahorro que el 25003).
   assert.strictEqual(r.excepciones.find((e) => e.tipo === TIPOS.FALTAN).cuenta, '5000');
 });
